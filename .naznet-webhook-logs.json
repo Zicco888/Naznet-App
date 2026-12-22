@@ -1,0 +1,40 @@
+[
+  {
+    "id": "wh_1797809112174_bfca5d",
+    "provider": "paystack",
+    "received_at": "2026-12-20T23:25:12.174Z",
+    "source_path": "/api/webhook/paystack",
+    "event": "charge.success",
+    "status": "",
+    "outcome": "missing_signature",
+    "signature_valid": false,
+    "reference": "SMOKE_TEST_2",
+    "session_id": "",
+    "account_number": "",
+    "account_name": "",
+    "amount_naira": 210,
+    "http_status": 401,
+    "error_message": "Missing Paystack webhook signature.",
+    "headers_json": "{\"host\":\"localhost:3000\",\"user-agent\":\"curl/7.88.1\",\"accept\":\"*/*\",\"content-type\":\"application/json\",\"content-length\":\"77\"}",
+    "raw_body": "{\"event\":\"charge.success\",\"data\":{\"reference\":\"SMOKE_TEST_2\",\"amount\":21000}}"
+  },
+  {
+    "id": "54tpvqoxlsu6v1m",
+    "provider": "paystack",
+    "received_at": "2026-12-20T23:25:10.892Z",
+    "source_path": "/api/paystack-webhook",
+    "event": "charge.success",
+    "status": "",
+    "outcome": "missing_signature",
+    "signature_valid": false,
+    "reference": "SMOKE_TEST_1",
+    "session_id": "",
+    "account_number": "",
+    "account_name": "",
+    "amount_naira": 210,
+    "http_status": 401,
+    "error_message": "Missing Paystack webhook signature.",
+    "headers_json": "{\"host\":\"localhost:3000\",\"user-agent\":\"curl/7.88.1\",\"accept\":\"*/*\",\"content-type\":\"application/json\",\"content-length\":\"77\"}",
+    "raw_body": "{\"event\":\"charge.success\",\"data\":{\"reference\":\"SMOKE_TEST_1\",\"amount\":21000}}"
+  }
+]

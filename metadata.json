@@ -1,0 +1,6 @@
+{
+  "name": "Naznet Data Sub",
+  "description": "Seamless Connections. Fast & reliable VTU platform for data bundles, airtime top-up, electricity, water bills, exam PINs, and automated referral earnings.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

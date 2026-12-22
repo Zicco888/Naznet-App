@@ -1,0 +1,297 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --primary: #4F2EBF;
+    --primary-dark: #371E8F;
+    --primary-light: #6C4BE8;
+    --primary-50: #F5F3FF;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+}
+
+/* Custom smooth scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #CBD5E1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8;
+}
+
+/* Pulse animation for signal waves */
+@keyframes pulse-ring {
+  0% { transform: scale(0.95); opacity: 0.8; }
+  50% { transform: scale(1.05); opacity: 0.4; }
+  100% { transform: scale(0.95); opacity: 0.8; }
+}
+
+.animate-pulse-ring {
+  animation: pulse-ring 2.5s infinite ease-in-out;
+}
+
+@keyframes fingerprintGlow {
+  0%, 100% { 
+    transform: scale(1); 
+    box-shadow: 0 0 0 0 rgba(175, 46, 191, 0.4);
+  }
+  50% { 
+    transform: scale(1.02);
+    box-shadow: 0 0 0 10px rgba(175, 46, 191, 0);
+  }
+}
+
+.fingerprint-only-animate {
+  animation: fingerprintGlow 2s infinite ease-in-out;
+  transform-origin: center;
+  will-change: transform;
+}
+
+.static-no-animate {
+  animation: none !important;
+  transform: none !important;
+}
+
+/* ============================================================================
+   MILK COLOR THEME — SCOPED STRICTLY TO EASYBUY & NAZNET MARKET ONLY
+   Never touches Home, Wallet, Profile, or Admin screens.
+   ============================================================================ */
+
+[data-shop-theme="milk"] {
+  background-color: #FFF8ED !important;
+  color: #1A1A1A !important;
+}
+
+/* Page & Sticky Backgrounds -> Warm Milk Cream (#FFF8ED / #FFFBF2) */
+[data-shop-theme="milk"] .bg-\[\#1a0f2e\],
+[data-shop-theme="milk"] .bg-\[\#1a0f2e\]\/95,
+[data-shop-theme="milk"] .bg-\[\#120726\],
+[data-shop-theme="milk"] .bg-\[\#0f0720\],
+[data-shop-theme="milk"] .bg-\[\#160b29\] {
+  background-color: #FFF8ED !important;
+  color: #1A1A1A !important;
+}
+
+/* Headers & Top Bars -> Warm Milk White (#FFFBF2) */
+[data-shop-theme="milk"] header,
+[data-shop-theme="milk"] .bg-\[\#130924\],
+[data-shop-theme="milk"] .bg-\[\#130826\] {
+  background-color: #FFFBF2 !important;
+  border-color: #EADAC3 !important;
+  color: #1A1A1A !important;
+}
+
+/* Product Cards, Modals & Containers -> Crisp White (#FFFFFF) with Soft Shadow */
+[data-shop-theme="milk"] .bg-\[\#23143f\],
+[data-shop-theme="milk"] .bg-\[\#23143f\]\/70,
+[data-shop-theme="milk"] .bg-\[\#23143f\]\/60,
+[data-shop-theme="milk"] .bg-\[\#23123d\],
+[data-shop-theme="milk"] .bg-\[\#251545\],
+[data-shop-theme="milk"] .bg-\[\#251545\]\/80,
+[data-shop-theme="milk"] .bg-\[\#28134a\],
+[data-shop-theme="milk"] .bg-\[\#1e0e38\],
+[data-shop-theme="milk"] .bg-\[\#190c33\],
+[data-shop-theme="milk"] .bg-\[\#2a134d\],
+[data-shop-theme="milk"] .bg-\[\#2a174a\],
+[data-shop-theme="milk"] .bg-\[\#2c194f\],
+[data-shop-theme="milk"] .bg-purple-950\/50,
+[data-shop-theme="milk"] .bg-purple-950\/60,
+[data-shop-theme="milk"] .bg-purple-950\/70,
+[data-shop-theme="milk"] .bg-purple-950\/80,
+[data-shop-theme="milk"] .bg-purple-950\/90,
+[data-shop-theme="milk"] .bg-purple-900\/40,
+[data-shop-theme="milk"] .bg-purple-900\/50,
+[data-shop-theme="milk"] .bg-purple-900\/60,
+[data-shop-theme="milk"] .bg-\[\#4F2EBF\]\/35 {
+  background-color: #FFFFFF !important;
+  border-color: #EADAC3 !important;
+  box-shadow: 0 3px 12px rgba(74, 48, 22, 0.06);
+}
+
+/* FLEXIBLE PAY WEEKLY PLANS Box & Dark Hero Gradient Cards -> White Cards with Dark Text */
+[data-shop-theme="milk"] .from-purple-900\/70,
+[data-shop-theme="milk"] .from-\[\#2a134d\],
+[data-shop-theme="milk"] .from-\[\#241142\],
+[data-shop-theme="milk"] .from-purple-950\/90,
+[data-shop-theme="milk"] .from-indigo-950\/80 {
+  background-image: none !important;
+  background-color: #FFFFFF !important;
+  border-color: #E7D4BA !important;
+  box-shadow: 0 4px 16px rgba(74, 48, 22, 0.08) !important;
+  color: #1A1A1A !important;
+}
+
+/* Search Inputs & Form Controls -> Crisp White with Dark Text */
+[data-shop-theme="milk"] input,
+[data-shop-theme="milk"] textarea,
+[data-shop-theme="milk"] select {
+  background-color: #FFFFFF !important;
+  color: #1A1A1A !important;
+  border-color: #DFCBB0 !important;
+}
+
+[data-shop-theme="milk"] input::placeholder,
+[data-shop-theme="milk"] textarea::placeholder {
+  color: #7D6B5D !important;
+}
+
+/* Borders on Milk Background -> Soft Warm Cream Borders */
+[data-shop-theme="milk"] .border-purple-900\/40,
+[data-shop-theme="milk"] .border-purple-900\/50,
+[data-shop-theme="milk"] .border-purple-900\/60,
+[data-shop-theme="milk"] .border-purple-800\/40,
+[data-shop-theme="milk"] .border-purple-800\/50,
+[data-shop-theme="milk"] .border-purple-800\/60,
+[data-shop-theme="milk"] .border-purple-800\/70,
+[data-shop-theme="milk"] .border-purple-800\/80,
+[data-shop-theme="milk"] .border-purple-700\/50,
+[data-shop-theme="milk"] .border-purple-700\/60,
+[data-shop-theme="milk"] .border-purple-600\/50,
+[data-shop-theme="milk"] .border-purple-500\/40,
+[data-shop-theme="milk"] .border-purple-500\/50 {
+  border-color: #E8D8C3 !important;
+}
+
+/* Text Colors -> Dark Black / Dark Brown (ZERO White Text on Milk!) */
+[data-shop-theme="milk"] .text-white,
+[data-shop-theme="milk"] .text-purple-50,
+[data-shop-theme="milk"] .text-purple-100,
+[data-shop-theme="milk"] .text-purple-200 {
+  color: #1A1A1A !important;
+}
+
+[data-shop-theme="milk"] .text-purple-300,
+[data-shop-theme="milk"] .text-purple-300\/80,
+[data-shop-theme="milk"] .text-purple-400,
+[data-shop-theme="milk"] .text-slate-200,
+[data-shop-theme="milk"] .text-slate-300,
+[data-shop-theme="milk"] .text-slate-400 {
+  color: #4E4036 !important;
+}
+
+[data-shop-theme="milk"] .text-emerald-300,
+[data-shop-theme="milk"] .text-emerald-400 {
+  color: #047857 !important;
+}
+
+[data-shop-theme="milk"] .text-amber-200,
+[data-shop-theme="milk"] .text-amber-300,
+[data-shop-theme="milk"] .text-amber-400 {
+  color: #B45309 !important;
+}
+
+[data-shop-theme="milk"] .text-rose-200,
+[data-shop-theme="milk"] .text-rose-300 {
+  color: #BE123C !important;
+}
+
+/* Keep Stars Vibrant Gold on Milk */
+[data-shop-theme="milk"] .text-\[\#FFD700\] {
+  color: #EAB308 !important;
+}
+[data-shop-theme="milk"] .fill-\[\#FFD700\] {
+  fill: #F59E0B !important;
+}
+
+/* Preserve Vibrant Pink / Purple / Orange / Green / Rose Action Buttons & Active Tabs with Crisp WHITE Text */
+[data-shop-theme="milk"] .bg-\[\#7B57FF\],
+[data-shop-theme="milk"] .bg-\[\#AF2EBF\],
+[data-shop-theme="milk"] .bg-\[\#ff6b00\],
+[data-shop-theme="milk"] .bg-purple-600,
+[data-shop-theme="milk"] .bg-emerald-600,
+[data-shop-theme="milk"] .bg-rose-500,
+[data-shop-theme="milk"] .bg-rose-600,
+[data-shop-theme="milk"] .bg-rose-700,
+[data-shop-theme="milk"] .from-\[\#AF2EBF\],
+[data-shop-theme="milk"] .from-purple-500,
+[data-shop-theme="milk"] .from-purple-600,
+[data-shop-theme="milk"] .from-\[\#ff6b00\],
+[data-shop-theme="milk"] .from-pink-500,
+[data-shop-theme="milk"] .from-emerald-600,
+[data-shop-theme="milk"] .shop-preserve-white {
+  color: #FFFFFF !important;
+}
+
+[data-shop-theme="milk"] .bg-\[\#7B57FF\] *,
+[data-shop-theme="milk"] .bg-\[\#AF2EBF\] *,
+[data-shop-theme="milk"] .bg-\[\#ff6b00\] *,
+[data-shop-theme="milk"] .bg-purple-600 *,
+[data-shop-theme="milk"] .bg-emerald-600 *,
+[data-shop-theme="milk"] .bg-rose-500 *,
+[data-shop-theme="milk"] .bg-rose-600 *,
+[data-shop-theme="milk"] .bg-rose-700 *,
+[data-shop-theme="milk"] .from-\[\#AF2EBF\] *,
+[data-shop-theme="milk"] .from-purple-500 *,
+[data-shop-theme="milk"] .from-purple-600 *,
+[data-shop-theme="milk"] .from-\[\#ff6b00\] *,
+[data-shop-theme="milk"] .from-pink-500 *,
+[data-shop-theme="milk"] .from-emerald-600 *,
+[data-shop-theme="milk"] .shop-preserve-white * {
+  color: #FFFFFF !important;
+}
+
+/* Preserve Photo Overlay Badges ("20 IN STOCK", "3 Photos", Star Badge, Category pill on photos) */
+[data-shop-theme="milk"] .bg-emerald-950\/90 {
+  background-color: #065F46 !important;
+  color: #ECFDF5 !important;
+  border-color: #10B981 !important;
+}
+[data-shop-theme="milk"] .bg-emerald-950\/90 * {
+  color: #ECFDF5 !important;
+}
+
+[data-shop-theme="milk"] .bg-black\/75,
+[data-shop-theme="milk"] .bg-black\/80,
+[data-shop-theme="milk"] .bg-\[\#120726\]\/90,
+[data-shop-theme="milk"] .bg-rose-950\/90 {
+  background-color: rgba(24, 15, 38, 0.88) !important;
+  color: #FFF8ED !important;
+}
+[data-shop-theme="milk"] .bg-black\/75 *,
+[data-shop-theme="milk"] .bg-black\/80 *,
+[data-shop-theme="milk"] .bg-\[\#120726\]\/90 span,
+[data-shop-theme="milk"] .bg-rose-950\/90 span {
+  color: #FDE68A !important;
+}
+
+/* Keep Active Dark-Purple Option Inside Theme Modal Dark Even When Page Is Milk */
+[data-shop-theme="milk"] .shop-theme-sheet .bg-\[\#2D1B4E\] {
+  background-color: #2D1B4E !important;
+  color: #FFFFFF !important;
+}
+[data-shop-theme="milk"] .shop-theme-sheet .bg-\[\#2D1B4E\] * {
+  color: #FFFFFF !important;
+}
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  .vt-receipt-printable,
+  .vt-receipt-printable * {
+    visibility: visible !important;
+  }
+  .vt-receipt-printable {
+    position: fixed !important;
+    inset: 0 !important;
+    margin: 0 auto !important;
+    width: 100% !important;
+    max-width: 480px !important;
+    background: #ffffff !important;
+    box-shadow: none !important;
+  }
+}
+

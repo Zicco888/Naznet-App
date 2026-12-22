@@ -1,0 +1,60 @@
+{
+  "id": "/",
+  "name": "Naznet Datasub",
+  "short_name": "Naznet",
+  "description": "Naznet Datasub — Affordable Data Bundles, Airtime, Utility Bills, Escrow Marketplace & EasyBuy across Nigeria.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait",
+  "theme_color": "#FF6A00",
+  "background_color": "#FFFFFF",
+  "lang": "en-NG",
+  "dir": "ltr",
+  "categories": ["finance", "shopping", "utilities"],
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "/pwa-192x192.png?v=2",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png?v=2",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png?v=2",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Naznet Market",
+      "short_name": "Market",
+      "description": "Browse verified shops & Escrow-protected products",
+      "url": "/market",
+      "icons": [{ "src": "/pwa-192x192.png?v=2", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "EasyBuy Shop",
+      "short_name": "EasyBuy",
+      "description": "Browse pay-weekly products",
+      "url": "/easybuy",
+      "icons": [{ "src": "/pwa-192x192.png?v=2", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Create Account",
+      "short_name": "Register",
+      "description": "Register a new Naznet account",
+      "url": "/register",
+      "icons": [{ "src": "/pwa-192x192.png?v=2", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}
