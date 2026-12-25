@@ -9,6 +9,7 @@ export interface VtugateClientPlan {
   id: string;
   pbRecordId?: string;
   provider: 'vtugate';
+  serviceId?: string;
   providerPlanId: string;
   livePlanIdCandidate?: string;
   idStatus?: VtugateIdStatus;
@@ -49,6 +50,8 @@ export interface VtugateLogEntry {
   method: string;
   endpoint: string;
   reference: string;
+  request?: any;
+  response?: any;
   responseStatus: number | null;
   durationMs: number;
   ok: boolean;
@@ -376,7 +379,9 @@ export async function adminFetchVtugateBalance(): Promise<{
   kycStatus?: string;
   virtualAccountsCount?: number;
   endpoint?: string;
+  requestUrl?: string;
   httpStatus?: number | null;
+  responseBody?: any;
   durationMs?: number;
   balanceHealthy: boolean;
   message?: string;
@@ -399,7 +404,9 @@ export async function adminFetchVtugateBalance(): Promise<{
       virtualAccountsCount:
         typeof data?.virtualAccountsCount === 'number' ? data.virtualAccountsCount : undefined,
       endpoint: typeof data?.endpoint === 'string' ? data.endpoint : undefined,
+      requestUrl: typeof data?.requestUrl === 'string' ? data.requestUrl : data?.endpoint,
       httpStatus: typeof data?.httpStatus === 'number' ? data.httpStatus : null,
+      responseBody: data?.responseBody ?? null,
       durationMs: typeof data?.durationMs === 'number' ? data.durationMs : undefined,
       balanceHealthy: Boolean(data?.balanceHealthy),
       message: data?.message || '',
@@ -426,7 +433,9 @@ export async function adminTestVtugateConnection(): Promise<{
   kycStatus?: string;
   virtualAccountsCount?: number;
   endpoint?: string;
+  requestUrl?: string;
   httpStatus?: number | null;
+  responseBody?: any;
   durationMs?: number;
   balanceHealthy: boolean;
   message: string;
@@ -448,7 +457,9 @@ export async function adminTestVtugateConnection(): Promise<{
       virtualAccountsCount:
         typeof data?.virtualAccountsCount === 'number' ? data.virtualAccountsCount : undefined,
       endpoint: typeof data?.endpoint === 'string' ? data.endpoint : undefined,
+      requestUrl: typeof data?.requestUrl === 'string' ? data.requestUrl : data?.endpoint,
       httpStatus: typeof data?.httpStatus === 'number' ? data.httpStatus : null,
+      responseBody: data?.responseBody ?? null,
       durationMs: typeof data?.durationMs === 'number' ? data.durationMs : undefined,
       balanceHealthy: Boolean(data?.balanceHealthy),
       message:
@@ -517,8 +528,17 @@ export async function adminFetchVtugateTxHistory(): Promise<{
 export async function adminSyncVtugatePlans(): Promise<{
   success: boolean;
   configured?: boolean;
+  requestUrl?: string;
+  httpStatus?: number | null;
+  responseBody?: any;
   workingEndpoint?: string | null;
-  triedEndpoints?: Array<{ url: string; status: number | null; error?: string }>;
+  triedEndpoints?: Array<{
+    url: string;
+    status: number | null;
+    params?: Record<string, string>;
+    error?: string;
+    responseBody?: any;
+  }>;
   plansCount?: number;
   inserted?: number;
   updated?: number;
@@ -541,6 +561,9 @@ export async function adminSyncVtugatePlans(): Promise<{
     return {
       success: Boolean(res.ok && data?.success),
       configured: data?.configured,
+      requestUrl: typeof data?.requestUrl === 'string' ? data.requestUrl : data?.endpoint,
+      httpStatus: typeof data?.httpStatus === 'number' ? data.httpStatus : res.status,
+      responseBody: data?.responseBody ?? null,
       workingEndpoint: data?.workingEndpoint ?? null,
       triedEndpoints: data?.triedEndpoints,
       plansCount: data?.plansCount,

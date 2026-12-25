@@ -81,7 +81,7 @@ export const VtugatePricingLedger: React.FC<VtugatePricingLedgerProps> = ({
   const [loading, setLoading] = useState(true);
   const [configured, setConfigured] = useState(false);
   const [maskedKey, setMaskedKey] = useState('');
-  const [rootUrl, setRootUrl] = useState('https://vtugate.com');
+  const [rootUrl, setRootUrl] = useState('https://api.vtugate.com');
   const [online, setOnline] = useState(false);
   const [balance, setBalance] = useState<number | null>(null);
   const [businessName, setBusinessName] = useState('');
@@ -123,6 +123,14 @@ export const VtugatePricingLedger: React.FC<VtugatePricingLedgerProps> = ({
     invalid: number;
     at: string;
   } | null>(null);
+  const [lastDebug, setLastDebug] = useState<{
+    action: string;
+    ok: boolean;
+    requestUrl: string;
+    httpStatus: number | null;
+    responseBody: any;
+    at: string;
+  } | null>(null);
 
   // Inline Edit Modal state
   const [editingPlan, setEditingPlan] = useState<VtugateClientPlan | null>(null);
@@ -145,7 +153,7 @@ export const VtugatePricingLedger: React.FC<VtugatePricingLedgerProps> = ({
       if (payload) {
         setConfigured(payload.configured);
         setMaskedKey(payload.maskedKey);
-        setRootUrl(payload.rootUrl || 'https://vtugate.com');
+        setRootUrl(payload.rootUrl || 'https://api.vtugate.com');
         setOnline(payload.online);
         setBalance(payload.balance);
         setBusinessName(payload.businessName || '');
@@ -218,6 +226,14 @@ export const VtugatePricingLedger: React.FC<VtugatePricingLedgerProps> = ({
       if (res.kycStatus) setKycStatus(res.kycStatus);
       setBalanceHealthy(res.balanceHealthy);
       setBalanceMsg(res.message || '');
+      setLastDebug({
+        action: 'Test Connection (POST /api/v1/accountdetails)',
+        ok: res.success,
+        requestUrl: res.requestUrl || res.endpoint || `${rootUrl}/api/v1/accountdetails`,
+        httpStatus: res.httpStatus ?? null,
+        responseBody: res.responseBody ?? { message: res.message },
+        at: new Date().toISOString(),
+      });
       notify(
         res.success
           ? `Connection OK${res.businessName ? ` • ${res.businessName}` : ''}${
@@ -243,6 +259,14 @@ export const VtugatePricingLedger: React.FC<VtugatePricingLedgerProps> = ({
     setFeedback(null);
     try {
       const res = await adminSyncVtugatePlans();
+      setLastDebug({
+        action: 'Sync Live Plans (fetchservices → fetchdataplans)',
+        ok: res.success,
+        requestUrl: res.requestUrl || res.workingEndpoint || `${rootUrl}/api/v1/fetchservices`,
+        httpStatus: res.httpStatus ?? null,
+        responseBody: res.responseBody ?? res.triedEndpoints ?? { message: res.message },
+        at: new Date().toISOString(),
+      });
       if (res.success) {
         if (Array.isArray(res.plans)) setPlans(res.plans);
         if (res.syncedAt) setLastSyncedAt(res.syncedAt);
@@ -560,7 +584,7 @@ export const VtugatePricingLedger: React.FC<VtugatePricingLedgerProps> = ({
               <div className="space-y-0.5">
                 <p>{balanceMsg}</p>
                 <p className="text-[11px] font-normal text-amber-100/80">
-                  Requests run through Naznet&apos;s own server proxy (never public third-party CORS proxies) so your live VTUGate API key stays protected. If both vtugate.com and api.vtugate.com time out, this hosting network cannot reach VTUGate directly — deploy where VTUGate is reachable or ask VTUGate to allowlist your server IP.
+                  Requests run directly through Naznet&apos;s own server backend to <span className="font-mono">https://api.vtugate.com/api/v1/*</span> so your live VTUGate API key stays protected. If you still see errors, click <span className="font-bold">Test Connection</span> or <span className="font-bold">Sync Live Plans</span> to view the exact request URL, HTTP status, and response body below.
                 </p>
               </div>
             </div>
@@ -650,6 +674,46 @@ export const VtugatePricingLedger: React.FC<VtugatePricingLedgerProps> = ({
           >
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {lastDebug && (
+        <div
+          className={`rounded-2xl border p-3.5 space-y-2 text-[11px] font-mono ${
+            lastDebug.ok
+              ? 'bg-slate-950/90 border-emerald-500/35 text-emerald-100'
+              : 'bg-slate-950/90 border-rose-500/40 text-rose-100'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`px-2 py-0.5 rounded font-black ${
+                  lastDebug.ok ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'
+                }`}
+              >
+                HTTP {lastDebug.httpStatus ?? 'ERR'}
+              </span>
+              <span className="font-bold text-white">{lastDebug.action}</span>
+              <span className="text-[10px] text-slate-400">
+                {new Date(lastDebug.at).toLocaleTimeString()}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLastDebug(null)}
+              className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              title="Close debug output"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <p className="text-blue-200 break-all">
+            <span className="text-slate-400">URL:</span> POST {lastDebug.requestUrl}
+          </p>
+          <pre className="max-h-40 overflow-auto rounded-xl bg-black/50 border border-slate-800 p-2.5 text-[10px] text-slate-200 whitespace-pre-wrap break-all">
+            {JSON.stringify(lastDebug.responseBody, null, 2)}
+          </pre>
         </div>
       )}
 
@@ -843,7 +907,7 @@ export const VtugatePricingLedger: React.FC<VtugatePricingLedgerProps> = ({
                     <p className="text-slate-400 text-xs max-w-md mx-auto">
                       {lastSyncError
                         ? `Last sync message: ${lastSyncError}`
-                        : `Click "Sync Live Plans" to fetch live Managed Mode bundles from ${rootUrl}/api/v1/data/plans.`}
+                        : `Click "Sync Live Plans" to fetch live Managed Mode bundles from ${rootUrl}/api/v1/fetchservices + /api/v1/fetchdataplans.`}
                     </p>
                     {canEdit && (
                       <button
@@ -993,19 +1057,31 @@ export const VtugatePricingLedger: React.FC<VtugatePricingLedgerProps> = ({
               logs.map((lg) => (
                 <div
                   key={lg.id}
-                  className="p-2 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between gap-2"
+                  className="p-2.5 rounded-xl bg-slate-900 border border-slate-800 space-y-1.5"
                 >
-                  <div className="min-w-0">
-                    <span className={lg.ok ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
-                      [{lg.ok ? 'OK' : 'ERR'} {lg.responseStatus ?? 'TIMEOUT'}]
-                    </span>{' '}
-                    <span className="text-blue-300">{lg.action}</span>{' '}
-                    <span className="text-slate-400">{lg.reference}</span>
-                    {lg.error && <p className="text-rose-300 truncate">{lg.error}</p>}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className={lg.ok ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                        [{lg.ok ? 'OK' : 'ERR'} {lg.responseStatus ?? 'TIMEOUT'}]
+                      </span>{' '}
+                      <span className="text-blue-300">{lg.action}</span>{' '}
+                      <span className="text-slate-400">{lg.reference}</span>
+                    </div>
+                    <span className="text-[10px] text-slate-500 shrink-0">
+                      {new Date(lg.timestamp).toLocaleTimeString()} • {lg.durationMs}ms
+                    </span>
                   </div>
-                  <span className="text-[10px] text-slate-500 shrink-0">
-                    {new Date(lg.timestamp).toLocaleTimeString()} • {lg.durationMs}ms
-                  </span>
+                  <p className="text-[10px] text-blue-200/90 break-all">
+                    {lg.method} {lg.endpoint}
+                  </p>
+                  {lg.error && <p className="text-[10px] text-rose-300 break-all">{lg.error}</p>}
+                  {lg.response !== undefined && lg.response !== null && (
+                    <pre className="max-h-24 overflow-auto rounded-lg bg-black/40 border border-slate-800/80 p-1.5 text-[10px] text-slate-300 whitespace-pre-wrap break-all">
+                      {typeof lg.response === 'string'
+                        ? lg.response
+                        : JSON.stringify(lg.response, null, 2)}
+                    </pre>
+                  )}
                 </div>
               ))
             )}

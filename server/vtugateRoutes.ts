@@ -11,6 +11,7 @@ export interface VtugateDataPlan {
   id: string;
   pbRecordId?: string;
   provider: 'vtugate';
+  serviceId?: string;
   providerPlanId: string;
   livePlanIdCandidate?: string;
   idStatus: VtugateIdStatus;
@@ -70,7 +71,7 @@ export interface VtugateProviderLogEntry {
   error?: string;
 }
 
-const DEFAULT_VTUGATE_ROOT_URL = 'https://vtugate.com';
+const DEFAULT_VTUGATE_ROOT_URL = 'https://api.vtugate.com';
 const PROVIDER_SETTINGS_KEY = 'naznet_vtu_provider_widgets_v1';
 const LOCAL_PROVIDER_SETTINGS_PATH = path.resolve(
   process.cwd(),
@@ -97,14 +98,17 @@ function escapePbFilterLiteral(val: string): string {
 }
 
 /**
- * Normalizes VTUGATE_BASE_URL strictly to allowlisted HTTPS host.
+ * Normalizes VTUGATE_BASE_URL strictly to allowlisted HTTPS API host.
  * Always produces both:
- *  - rootUrl: https://vtugate.com (or configured VTUGATE_BASE_URL host)
- *  - apiV1Url: https://vtugate.com/api/v1
- * Handles whether user sets VTUGATE_BASE_URL with or without `/api/v1`.
+ *  - rootUrl: https://api.vtugate.com (official VTUGate API host per https://vtugate.com/docs)
+ *  - apiV1Url: https://api.vtugate.com/api/v1
+ * Handles whether user sets VTUGATE_BASE_URL with or without `/api/v1`,
+ * and rewrites bare `vtugate.com` / `www.vtugate.com` (web dashboard host that returns HTTP 404 on API paths)
+ * to `api.vtugate.com`.
  */
-function getValidatedVtugateUrls(): { rootUrl: string; apiV1Url: string } {
-  const raw = String(process.env.VTUGATE_BASE_URL || DEFAULT_VTUGATE_ROOT_URL).trim();
+function getValidatedVtugateUrls(): { rootUrl: string; apiV1Url: string; configuredRaw: string } {
+  const configuredRaw = String(process.env.VTUGATE_BASE_URL || '').trim();
+  const raw = configuredRaw || DEFAULT_VTUGATE_ROOT_URL;
   try {
     const parsed = new URL(raw);
     const host = parsed.hostname.toLowerCase();
@@ -115,10 +119,14 @@ function getValidatedVtugateUrls(): { rootUrl: string; apiV1Url: string } {
       return {
         rootUrl: DEFAULT_VTUGATE_ROOT_URL,
         apiV1Url: `${DEFAULT_VTUGATE_ROOT_URL}/api/v1`,
+        configuredRaw,
       };
     }
     const cleanPath = parsed.pathname.replace(/\/+$/, '');
-    const rootUrl = `${parsed.protocol}//${parsed.host}`;
+    // Web dashboard hosts (vtugate.com / www.vtugate.com) return 404 for /api/v1/*
+    const effectiveHost =
+      host === 'vtugate.com' || host === 'www.vtugate.com' ? 'api.vtugate.com' : parsed.host;
+    const rootUrl = `${parsed.protocol}//${effectiveHost}`;
     let apiV1Url = `${rootUrl}/api/v1`;
     if (cleanPath && cleanPath !== '/') {
       if (cleanPath.endsWith('/api/v1')) {
@@ -129,26 +137,25 @@ function getValidatedVtugateUrls(): { rootUrl: string; apiV1Url: string } {
         apiV1Url = `${rootUrl}${cleanPath}/api/v1`;
       }
     }
-    return { rootUrl, apiV1Url };
+    return { rootUrl, apiV1Url, configuredRaw };
   } catch {
     return {
       rootUrl: DEFAULT_VTUGATE_ROOT_URL,
       apiV1Url: `${DEFAULT_VTUGATE_ROOT_URL}/api/v1`,
+      configuredRaw,
     };
   }
 }
 
 /**
- * Returns the ordered list of official VTUGate API base URLs to attempt directly
- * from the server (zero third-party proxies — VTUGATE_API_KEY never leaves our backend).
+ * Returns the official VTUGate API base URL directly from the server
+ * (zero third-party proxies — VTUGATE_API_KEY never leaves our backend).
  */
 function getVtugateCandidateApiV1Urls(): string[] {
   const { apiV1Url } = getValidatedVtugateUrls();
   const list = [apiV1Url];
-  const alt1 = 'https://vtugate.com/api/v1';
-  const alt2 = 'https://api.vtugate.com/api/v1';
-  if (!list.includes(alt1)) list.push(alt1);
-  if (!list.includes(alt2)) list.push(alt2);
+  const official = 'https://api.vtugate.com/api/v1';
+  if (!list.includes(official)) list.push(official);
   return list;
 }
 
@@ -384,10 +391,21 @@ function writeLocalLogs(logs: VtugateProviderLogEntry[]): void {
   }
 }
 
+function redactSecretText(input: string): string {
+  let out = String(input || '');
+  const apiKey = getVtugateApiKey();
+  if (apiKey && apiKey.length >= 6) {
+    out = out.split(apiKey).join('[REDACTED]');
+  }
+  out = out.replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]');
+  out = out.replace(/\bsk_(?:live|test)_[A-Za-z0-9._-]+\b/gi, '[REDACTED]');
+  return out;
+}
+
 function sanitizeForLog(val: any): any {
   if (val === null || val === undefined) return val;
-  if (typeof val === 'string') return val.slice(0, 600);
-  if (Array.isArray(val)) return val.slice(0, 10).map(sanitizeForLog);
+  if (typeof val === 'string') return redactSecretText(val).slice(0, 3000);
+  if (Array.isArray(val)) return val.slice(0, 20).map(sanitizeForLog);
   if (typeof val === 'object') {
     const out: Record<string, any> = {};
     for (const [k, v] of Object.entries(val)) {
@@ -416,9 +434,9 @@ async function fetchWithTimeout(
     try {
       data = rawText ? JSON.parse(rawText) : null;
     } catch {
-      data = { raw: rawText.slice(0, 500) };
+      data = { raw: redactSecretText(rawText).slice(0, 2000) };
     }
-    return { ok: res.ok, status: res.status, data, rawText };
+    return { ok: res.ok, status: res.status, data, rawText: redactSecretText(rawText) };
   } catch (err: any) {
     const isAbort = err?.name === 'AbortError';
     const sec = Math.round(timeoutMs / 1000);
@@ -480,10 +498,19 @@ async function vtugatePostForm(
   return { ...resp, requestParams };
 }
 
-function parseRawVtugatePlans(rawData: any, nowIso: string): VtugateDataPlan[] {
+function parseRawVtugatePlans(
+  rawData: any,
+  nowIso: string,
+  context?: { serviceId?: string; network?: PlusOneNetwork | null; dataType?: string }
+): VtugateDataPlan[] {
   let rawList: any[] = [];
   if (Array.isArray(rawData)) {
     rawList = rawData;
+  } else if (Array.isArray(rawData?.data?.data_plans)) {
+    // Official VTUGate Docs shape for POST /api/v1/fetchdataplans
+    rawList = rawData.data.data_plans;
+  } else if (Array.isArray(rawData?.data_plans)) {
+    rawList = rawData.data_plans;
   } else if (Array.isArray(rawData?.data)) {
     rawList = rawData.data;
   } else if (Array.isArray(rawData?.plans)) {
@@ -495,7 +522,6 @@ function parseRawVtugatePlans(rawData: any, nowIso: string): VtugateDataPlan[] {
   } else if (Array.isArray(rawData?.response)) {
     rawList = rawData.response;
   } else if (rawData?.data && typeof rawData.data === 'object') {
-    // Handle nested network maps e.g. { data: { MTN: [...], Airtel: [...] } }
     const collected: any[] = [];
     for (const [key, val] of Object.entries(rawData.data)) {
       if (Array.isArray(val)) {
@@ -511,20 +537,26 @@ function parseRawVtugatePlans(rawData: any, nowIso: string): VtugateDataPlan[] {
 
   const parsedPlans: VtugateDataPlan[] = [];
   for (const item of rawList) {
+    // Official Docs: each row has `code` (use as plan_code on buydata) AND its own `service_id`
     const providerPlanId = String(
-      item?.plan_id ??
+      item?.code ??
+        item?.plan_code ??
+        item?.plan_id ??
         item?.vtugate_plan_id ??
         item?.id ??
         item?.variation_id ??
         item?.variation_code ??
-        item?.plan_code ??
         ''
     ).trim();
-    const network = normalizeNetwork(item?.network ?? item?.network_name ?? item?.telco);
+    const rowServiceId = String(item?.service_id ?? context?.serviceId ?? '').trim();
+    const network =
+      normalizeNetwork(item?.network_name ?? item?.network ?? item?.telco) ||
+      context?.network ||
+      null;
     if (!providerPlanId || !network) continue;
     const rawPrice = Number(
-      item?.vtugate_price ??
-        item?.price ??
+      item?.price ??
+        item?.vtugate_price ??
         item?.selling_price ??
         item?.amount ??
         item?.plan_amount ??
@@ -534,20 +566,34 @@ function parseRawVtugatePlans(rawData: any, nowIso: string): VtugateDataPlan[] {
     if (!Number.isFinite(rawPrice) || rawPrice <= 0) continue;
     const price = roundNaira(rawPrice);
     const type = normalizePlanType(
-      item?.plan_type ?? item?.type ?? item?.category ?? item?.data_type ?? 'SME'
+      item?.plan_type ?? item?.type ?? item?.category ?? item?.data_type ?? context?.dataType ?? 'SME'
     );
     const sizeRaw = String(
-      item?.size ?? item?.plan ?? item?.data_size ?? item?.name ?? item?.title ?? 'Data'
+      item?.name ?? item?.size ?? item?.plan ?? item?.data_size ?? item?.title ?? 'Data'
     ).trim();
+    const validityDays = Number(item?.validity_days);
     const validity =
-      String(item?.validity ?? item?.duration ?? item?.month_validate ?? '30 Days').trim() ||
-      '30 Days';
+      String(
+        item?.validity ??
+          item?.duration ??
+          item?.month_validate ??
+          (Number.isFinite(validityDays) && validityDays > 0 ? `${validityDays} Days` : '')
+      ).trim() || '30 Days';
+    const explicitMb = Number(item?.size_mb);
+    const sizeMb =
+      Number.isFinite(explicitMb) && explicitMb > 0 ? Math.round(explicitMb) : parseSizeToMb(sizeRaw);
     const rel = normalizeReliability(
-      item?.vtugate_reliability ?? item?.reliability ?? item?.delivery_rate ?? item?.success_rate
+      item?.delivery_comment ??
+        item?.delivery_rate ??
+        item?.vtugate_reliability ??
+        item?.reliability ??
+        item?.success_rate
     );
+    const idSuffix = rowServiceId ? `${rowServiceId}_${providerPlanId}` : providerPlanId;
     parsedPlans.push({
-      id: `vtug_${network.toLowerCase()}_${providerPlanId}`,
+      id: `vtug_${network.toLowerCase()}_${idSuffix}`,
       provider: 'vtugate',
+      serviceId: rowServiceId || undefined,
       providerPlanId,
       idStatus: 'matched',
       network,
@@ -555,13 +601,16 @@ function parseRawVtugatePlans(rawData: any, nowIso: string): VtugateDataPlan[] {
       subtype: type,
       size: sizeRaw,
       displayName: sizeRaw,
-      sizeMb: parseSizeToMb(sizeRaw),
+      sizeMb,
       validity,
       providerCost: price,
       vtugatePrice: price,
       sellingPrice: price,
       vtugateReliability: rel.tier,
-      reliabilityLabel: rel.label,
+      reliabilityLabel:
+        typeof item?.delivery_comment === 'string' && item.delivery_comment.trim()
+          ? item.delivery_comment.trim()
+          : rel.label,
       reliabilityColor: rel.color,
       verifiedAt: nowIso,
       verifiedIn24h: true,
@@ -591,7 +640,9 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
     kycStatus?: string;
     virtualAccountsCount?: number;
     endpoint?: string;
+    requestUrl?: string;
     httpStatus?: number | null;
+    responseBody?: any;
     durationMs?: number;
     fetchedAt: string;
     message?: string;
@@ -726,6 +777,7 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
       await Promise.all([
         ensureCollectionFields('data_plans', [
           { name: 'provider', type: 'text', required: false },
+          { name: 'vtugate_service_id', type: 'text', required: false },
           { name: 'vtugate_plan_id', type: 'text', required: false },
           { name: 'vtugate_price', type: 'number', required: false },
           { name: 'vtugate_reliability', type: 'text', required: false },
@@ -1002,6 +1054,7 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
       id: String(row?.id || `vtug_${network}_${providerPlanId}`),
       pbRecordId: row?.id ? String(row.id) : undefined,
       provider: 'vtugate',
+      serviceId: row?.vtugate_service_id ? String(row.vtugate_service_id).trim() : undefined,
       providerPlanId,
       idStatus,
       network,
@@ -1104,7 +1157,9 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
         online: false,
         balance: null,
         endpoint: primaryUrl,
+        requestUrl: primaryUrl,
         httpStatus: null as number | null,
+        responseBody: null as any,
         durationMs: 0,
         fetchedAt,
         message: 'VTUGate API key not configured on server (set VTUGATE_API_KEY).',
@@ -1113,17 +1168,14 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
       return snap;
     }
 
-    // Official VTUGate Docs: POST /api/v1/accountdetails (application/x-www-form-urlencoded, no body params)
-    // Tries configured base URL first, then alternate official VTUGate host strictly server-side.
-    let url = primaryUrl;
-    let resp = await vtugatePostForm(primaryUrl, {}, apiKey, timeoutMs);
-    for (let i = 1; i < candidateBases.length; i++) {
-      if (resp.ok || (resp.status !== null && resp.status < 500)) break;
-      const altUrl = `${candidateBases[i]}/accountdetails`;
-      url = altUrl;
-      resp = await vtugatePostForm(altUrl, {}, apiKey, timeoutMs);
-    }
+    // Official VTUGate Docs (https://vtugate.com/docs):
+    // POST https://api.vtugate.com/api/v1/accountdetails
+    // Headers: Authorization: Bearer {VTUGATE_API_KEY}, Content-Type: application/x-www-form-urlencoded
+    // Body: empty (no params)
+    const url = primaryUrl;
+    const resp = await vtugatePostForm(url, {}, apiKey, timeoutMs);
     const durationMs = Date.now() - started;
+    const safeResponseBody = sanitizeForLog(resp.data ?? { raw: resp.rawText || resp.error || '' });
 
     const acct = resp.data?.data && typeof resp.data.data === 'object' ? resp.data.data : resp.data;
     const rawBal =
@@ -1147,18 +1199,20 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
         kycStatus,
         virtualAccountsCount,
         endpoint: url,
+        requestUrl: url,
         httpStatus: resp.status,
+        responseBody: safeResponseBody,
         durationMs,
         fetchedAt,
         message: hasValidBalance
           ? `Connected to ${businessName || 'VTUGate'} (Balance: ₦${balNum.toLocaleString('en-NG', {
               minimumFractionDigits: 2,
             })})`
-          : `Connected to ${businessName || 'VTUGate'} (POST /api/v1/accountdetails returned HTTP ${resp.status}).`,
+          : `Connected to ${businessName || 'VTUGate'} (POST ${url} returned HTTP ${resp.status}).`,
       };
       lastBalanceSnapshot = snap;
       console.log(
-        `[VTUGate] POST /api/v1/accountdetails -> HTTP ${resp.status} (${durationMs}ms) balance=${balNum ?? 'n/a'} business=${businessName || 'n/a'}`
+        `[VTUGate] POST ${url} -> HTTP ${resp.status} (${durationMs}ms) body=${JSON.stringify(safeResponseBody)}`
       );
       if (logAction) {
         await recordProviderLog(
@@ -1167,15 +1221,9 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
             method: 'POST',
             endpoint: url,
             reference: `${logAction === 'test_connection' ? 'TEST' : 'BAL'}-${Date.now()}`,
-            request: { contentType: 'application/x-www-form-urlencoded' },
+            request: { url, method: 'POST', contentType: 'application/x-www-form-urlencoded', body: {} },
             responseStatus: resp.status,
-            response: {
-              status: resp.data?.status,
-              business_name: businessName,
-              kyc_status: kycStatus,
-              wallet_balance: balNum,
-              virtual_accounts_count: virtualAccountsCount,
-            },
+            response: safeResponseBody,
             durationMs,
             ok: true,
           },
@@ -1194,7 +1242,9 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
         ? extractMessageFromBody(resp.data, 'Invalid VTUGate API key (check sk_live_... key).')
         : resp.error || extractMessageFromBody(resp.data, `VTUGate returned HTTP ${resp.status ?? 'ERR'}`);
 
-    console.warn(`[VTUGate] POST /api/v1/accountdetails FAILED -> HTTP ${resp.status ?? 'TIMEOUT'} (${durationMs}ms): ${errMsg}`);
+    console.warn(
+      `[VTUGate] POST ${url} FAILED -> HTTP ${resp.status ?? 'TIMEOUT'} (${durationMs}ms) body=${JSON.stringify(safeResponseBody)}`
+    );
 
     const snap = {
       configured: true,
@@ -1205,23 +1255,25 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
       kycStatus: lastBalanceSnapshot?.kycStatus,
       virtualAccountsCount: lastBalanceSnapshot?.virtualAccountsCount,
       endpoint: url,
+      requestUrl: url,
       httpStatus: resp.status,
+      responseBody: safeResponseBody,
       durationMs,
       fetchedAt,
       message: errMsg,
     };
     lastBalanceSnapshot = snap;
 
-    if (logAction || resp.status === 401 || resp.status === 403) {
+    if (logAction || resp.status === 401 || resp.status === 403 || resp.status === 404) {
       await recordProviderLog(
         {
           action: logAction || 'get_balance',
           method: 'POST',
           endpoint: url,
           reference: `${logAction === 'test_connection' ? 'TEST' : 'BAL'}-${Date.now()}`,
-          request: { contentType: 'application/x-www-form-urlencoded' },
+          request: { url, method: 'POST', contentType: 'application/x-www-form-urlencoded', body: {} },
           responseStatus: resp.status,
-          response: resp.data || { error: errMsg },
+          response: safeResponseBody,
           durationMs,
           ok: false,
           error: errMsg,
@@ -1257,25 +1309,35 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
     return online;
   }
 
+  /**
+   * Official VTUGate Docs (https://vtugate.com/docs):
+   * Step 1: POST https://api.vtugate.com/api/v1/fetchservices with body service_type=data
+   * Step 2: For each returned data service_id, POST https://api.vtugate.com/api/v1/fetchdataplans
+   *         with body service_id={service_id}
+   * Each plan returns code, name, price, face_value, network_name, service_id, size_mb, validity_days,
+   * delivery_rate, delivery_comment.
+   */
   async function fetchLiveVtugatePlansFromApi(timeoutMs = 15000) {
     const apiKey = getVtugateApiKey();
-    const candidateBases = getVtugateCandidateApiV1Urls();
-    const candidatePaths = [
-      '/data/fetch-plans',
-      '/data/plans',
-      '/fetch-data-plans',
-      '/data/fetchplans',
-    ];
+    const { apiV1Url } = getValidatedVtugateUrls();
+    const servicesUrl = `${apiV1Url}/fetchservices`;
+    const plansUrl = `${apiV1Url}/fetchdataplans`;
     const started = Date.now();
-    const primaryUrl = `${candidateBases[0]}${candidatePaths[0]}`;
 
     if (!apiKey) {
       return {
         ok: false,
         configured: false,
-        url: primaryUrl,
+        url: servicesUrl,
+        requestUrl: servicesUrl,
         workingEndpoint: null as string | null,
-        triedEndpoints: [] as Array<{ url: string; status: number | null; error?: string }>,
+        triedEndpoints: [] as Array<{
+          url: string;
+          status: number | null;
+          params?: Record<string, string>;
+          error?: string;
+          responseBody?: any;
+        }>,
         status: null as number | null,
         durationMs: 0,
         livePlans: [] as VtugateDataPlan[],
@@ -1284,78 +1346,151 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
       };
     }
 
-    const triedEndpoints: Array<{ url: string; status: number | null; error?: string }> = [];
-    let lastUrl = primaryUrl;
-    let lastStatus: number | null = null;
-    let lastRawData: any = null;
-    let lastError: string | undefined;
+    const triedEndpoints: Array<{
+      url: string;
+      status: number | null;
+      params?: Record<string, string>;
+      error?: string;
+      responseBody?: any;
+    }> = [];
 
-    outer: for (const base of candidateBases) {
-      for (const p of candidatePaths) {
-        const url = `${base}${p}`;
-        lastUrl = url;
-        const resp = await vtugatePostForm(url, {}, apiKey, timeoutMs);
-        lastStatus = resp.status;
-        lastRawData = resp.data;
-        triedEndpoints.push({ url, status: resp.status, error: resp.error });
+    // Step 1: Fetch available data services
+    const svcResp = await vtugatePostForm(servicesUrl, { service_type: 'data' }, apiKey, timeoutMs);
+    const safeSvcBody = sanitizeForLog(svcResp.data ?? { raw: svcResp.rawText || svcResp.error || '' });
+    triedEndpoints.push({
+      url: servicesUrl,
+      status: svcResp.status,
+      params: { service_type: 'data' },
+      error: svcResp.ok ? undefined : svcResp.error || extractMessageFromBody(svcResp.data, `HTTP ${svcResp.status ?? 'ERR'}`),
+      responseBody: safeSvcBody,
+    });
+    console.log(
+      `[VTUGate] POST ${servicesUrl} (service_type=data) -> HTTP ${svcResp.status ?? 'ERR'} body=${JSON.stringify(safeSvcBody)}`
+    );
 
-        console.log(
-          `[VTUGate] POST ${url} -> HTTP ${resp.status ?? 'ERR'}${resp.error ? ` (${resp.error})` : ''}`
-        );
+    if (!svcResp.ok || svcResp.data?.status === false) {
+      const errMsg =
+        svcResp.error ||
+        extractMessageFromBody(svcResp.data, `VTUGate fetchservices returned HTTP ${svcResp.status ?? 'ERR'}`);
+      return {
+        ok: false,
+        configured: true,
+        url: servicesUrl,
+        requestUrl: servicesUrl,
+        workingEndpoint: null as string | null,
+        triedEndpoints,
+        status: svcResp.status,
+        durationMs: Date.now() - started,
+        livePlans: [] as VtugateDataPlan[],
+        rawData: safeSvcBody,
+        error: errMsg,
+      };
+    }
 
-        if (resp.status === 404) {
-          lastError = `HTTP 404 at ${url}`;
-          continue;
-        }
+    const servicesRaw: any[] = Array.isArray(svcResp.data?.data) ? svcResp.data.data : [];
+    const dataServices = servicesRaw.filter((s) => s && s.service_id !== undefined && s.service_id !== null && String(s.service_id).trim() !== '');
 
-        if (resp.ok && resp.data) {
-          const nowIso = new Date().toISOString();
-          const livePlans = parseRawVtugatePlans(resp.data, nowIso);
-          lastWorkingPlansEndpoint = url;
-          console.log(
-            `[VTUGate] Working plans endpoint confirmed: POST ${url} (HTTP ${resp.status}, ${livePlans.length} plans parsed)`
-          );
-          return {
-            ok: true,
-            configured: true,
-            url,
-            workingEndpoint: url,
-            triedEndpoints,
-            status: resp.status,
-            durationMs: Date.now() - started,
-            livePlans,
-            rawData: resp.data,
-            error:
-              livePlans.length === 0
-                ? `VTUGate POST ${p} returned HTTP ${resp.status} with 0 valid data plans.`
-                : undefined,
-          };
-        }
+    if (dataServices.length === 0) {
+      return {
+        ok: false,
+        configured: true,
+        url: servicesUrl,
+        requestUrl: servicesUrl,
+        workingEndpoint: null as string | null,
+        triedEndpoints,
+        status: svcResp.status,
+        durationMs: Date.now() - started,
+        livePlans: [] as VtugateDataPlan[],
+        rawData: safeSvcBody,
+        error: 'VTUGate fetchservices returned 0 data services.',
+      };
+    }
 
-        lastError =
-          resp.error ||
-          extractMessageFromBody(resp.data, `VTUGate returned HTTP ${resp.status ?? 'ERR'}`);
+    // Step 2: Fetch plans for every data service_id
+    const nowIso = new Date().toISOString();
+    const dedupedPlans = new Map<string, VtugateDataPlan>();
+    let lastPlanStatus: number | null = svcResp.status;
+    let lastPlanRawBody: any = null;
+    let lastPlanError: string | undefined;
 
-        // Stop immediately on auth errors (401/403) so we don't retry with bad key
-        if (resp.status === 401 || resp.status === 403) {
-          break outer;
-        }
-        // On timeout or 5xx/network failure, try the next official VTUGate host
-        break;
+    for (const svc of dataServices) {
+      const svcId = String(svc.service_id).trim();
+      const svcNetwork = normalizeNetwork(svc.network_name ?? svc.network ?? svc.telco);
+      const svcType = svc.data_type ? String(svc.data_type).trim() : undefined;
+      const resp = await vtugatePostForm(plansUrl, { service_id: svcId }, apiKey, timeoutMs);
+      const safeBody = sanitizeForLog(resp.data ?? { raw: resp.rawText || resp.error || '' });
+      lastPlanStatus = resp.status;
+      lastPlanRawBody = safeBody;
+
+      const parsed = resp.ok
+        ? parseRawVtugatePlans(resp.data, nowIso, {
+            serviceId: svcId,
+            network: svcNetwork,
+            dataType: svcType,
+          })
+        : [];
+
+      const stepErr = !resp.ok || resp.data?.status === false
+        ? resp.error || extractMessageFromBody(resp.data, `HTTP ${resp.status ?? 'ERR'}`)
+        : undefined;
+      if (stepErr) lastPlanError = stepErr;
+
+      triedEndpoints.push({
+        url: plansUrl,
+        status: resp.status,
+        params: { service_id: svcId },
+        error: stepErr,
+        responseBody: resp.ok && parsed.length > 0 ? { status: resp.data?.status, plansCount: parsed.length } : safeBody,
+      });
+
+      console.log(
+        `[VTUGate] POST ${plansUrl} (service_id=${svcId}) -> HTTP ${resp.status ?? 'ERR'} plans=${parsed.length}${stepErr ? ` err=${stepErr}` : ''}`
+      );
+
+      for (const p of parsed) {
+        const key = `${p.network.toLowerCase()}|${p.serviceId || ''}|${p.providerPlanId}`;
+        if (!dedupedPlans.has(key)) dedupedPlans.set(key, p);
       }
+
+      if (resp.status === 401 || resp.status === 403) break;
+    }
+
+    const livePlans = Array.from(dedupedPlans.values());
+    if (livePlans.length > 0) {
+      lastWorkingPlansEndpoint = plansUrl;
+      return {
+        ok: true,
+        configured: true,
+        url: plansUrl,
+        requestUrl: plansUrl,
+        workingEndpoint: plansUrl,
+        triedEndpoints,
+        status: 200,
+        durationMs: Date.now() - started,
+        livePlans,
+        rawData: {
+          servicesCount: dataServices.length,
+          plansCount: livePlans.length,
+          sample: livePlans.slice(0, 3),
+        },
+        error: undefined,
+      };
     }
 
     return {
       ok: false,
       configured: true,
-      url: lastUrl,
+      url: plansUrl,
+      requestUrl: plansUrl,
       workingEndpoint: null as string | null,
       triedEndpoints,
-      status: lastStatus,
+      status: lastPlanStatus,
       durationMs: Date.now() - started,
       livePlans: [] as VtugateDataPlan[],
-      rawData: lastRawData,
-      error: lastError || 'Could not reach VTUGate fetch-plans endpoint from the server.',
+      rawData: lastPlanRawBody || safeSvcBody,
+      error:
+        lastPlanError ||
+        `VTUGate POST ${plansUrl} returned 0 valid data plans across ${dataServices.length} service(s).`,
     };
   }
 
@@ -1374,6 +1509,8 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
         endpoint: live.url,
         reference: syncRef,
         request: {
+          url: live.url,
+          method: 'POST',
           mode: 'managed',
           contentType: 'application/x-www-form-urlencoded',
           triedEndpoints: live.triedEndpoints,
@@ -1396,7 +1533,14 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
     if (!live.configured) {
       return {
         httpStatus: 400,
-        body: { success: false, configured: false, message: live.error },
+        body: {
+          success: false,
+          configured: false,
+          requestUrl: live.requestUrl,
+          httpStatus: null,
+          responseBody: null,
+          message: live.error,
+        },
       };
     }
 
@@ -1409,6 +1553,9 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
           success: false,
           configured: true,
           endpoint: live.url,
+          requestUrl: live.requestUrl,
+          httpStatus: live.status,
+          responseBody: live.rawData,
           triedEndpoints: live.triedEndpoints,
           plansCount: cachedPlans?.length ?? 0,
           message: `${live.error || 'Could not sync VTUGate plans.'} Previous VTUGate plans preserved.`,
@@ -1430,7 +1577,11 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
       const existing = await loadVtugatePlans(tok, true);
       const existingByKey = new Map<string, VtugateDataPlan>();
       for (const ex of existing) {
-        existingByKey.set(`${ex.network.toLowerCase()}|${ex.providerPlanId}`, ex);
+        existingByKey.set(`${ex.network.toLowerCase()}|${ex.serviceId || ''}|${ex.providerPlanId}`, ex);
+        // Fallback index for legacy rows synced without service_id
+        if (!ex.serviceId) {
+          existingByKey.set(`${ex.network.toLowerCase()}|${ex.providerPlanId}`, ex);
+        }
       }
 
       const BATCH = 10;
@@ -1447,6 +1598,7 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
               display_name: p.displayName,
               size_mb: p.sizeMb,
               validity: p.validity,
+              vtugate_service_id: p.serviceId || '',
               provider_plan_id: p.providerPlanId,
               vtugate_plan_id: p.providerPlanId,
               provider_cost: p.providerCost,
@@ -1458,7 +1610,9 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
               is_active: p.isActive,
               updated_at: nowIso,
             };
-            const match = existingByKey.get(`${p.network.toLowerCase()}|${p.providerPlanId}`);
+            const match =
+              existingByKey.get(`${p.network.toLowerCase()}|${p.serviceId || ''}|${p.providerPlanId}`) ||
+              existingByKey.get(`${p.network.toLowerCase()}|${p.providerPlanId}`);
             try {
               if (match?.pbRecordId) {
                 const patchRes = await fetch(
@@ -1506,6 +1660,9 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
       body: {
         success: true,
         configured: true,
+        requestUrl: live.requestUrl,
+        httpStatus: live.status,
+        responseBody: live.rawData,
         workingEndpoint: live.workingEndpoint,
         triedEndpoints: live.triedEndpoints,
         plansCount: sorted.length,
@@ -1839,21 +1996,56 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
       body: JSON.stringify({ wallet_balance: postDebitBalance }),
     }).catch(() => undefined);
 
-    // Official VTUGate Docs: POST /api/v1/data/buy with application/x-www-form-urlencoded
+    if (!selectedPlan.serviceId) {
+      await fetch(`${pbBase}/api/collections/users/records/${encodeURIComponent(authUser.id)}`, {
+        method: 'PATCH',
+        headers: pbHeaders,
+        body: JSON.stringify({ wallet_balance: preDebitBalance }),
+      }).catch(() => undefined);
+      if (txId) {
+        await fetch(`${pbBase}/api/collections/transactions/records/${encodeURIComponent(txId)}`, {
+          method: 'PATCH',
+          headers: pbHeaders,
+          body: JSON.stringify({
+            status: 'failed',
+            details: `${selectedPlan.network} ${selectedPlan.size} (${selectedPlan.type}) to ${phoneInfo.local11} | Ref: ${reference} | FAILED: Missing VTUGate service_id (re-sync plans)`,
+          }),
+        }).catch(() => undefined);
+      }
+      res.status(400).json({
+        success: false,
+        code: 'MISSING_SERVICE_ID',
+        provider: 'vtugate',
+        providerUsed: 'vtugate',
+        refunded: true,
+        newBalance: preDebitBalance,
+        message: 'VTUGate plan is missing service_id. Please ask Admin to re-sync VTUGate plans.',
+      });
+      return;
+    }
+
+    // Official VTUGate Docs (https://vtugate.com/docs):
+    // POST https://api.vtugate.com/api/v1/buydata (application/x-www-form-urlencoded)
+    // Required: service_id, phone_number, amount, plan_code; Optional: client_reference
     const { apiV1Url } = getValidatedVtugateUrls();
-    const buyUrl = `${apiV1Url}/data/buy`;
+    const buyUrl = `${apiV1Url}/buydata`;
     const reqBody = {
-      network: selectedPlan.network,
-      plan_id: selectedPlan.providerPlanId,
-      phone: phoneInfo.local11,
-      reference,
+      service_id: selectedPlan.serviceId,
+      phone_number: phoneInfo.local11,
+      amount: String(amount),
+      plan_code: selectedPlan.providerPlanId,
+      client_reference: reference,
     };
     const started = Date.now();
     const providerResp = await vtugatePostForm(buyUrl, reqBody, apiKey, VTUGATE_TIMEOUT_MS);
 
-    const respStatusBool = providerResp.data?.status === true || providerResp.data?.success === true;
+    const respStatusBool =
+      providerResp.data?.status === true ||
+      providerResp.data?.success === true ||
+      providerResp.data?.data?.provider_status === true;
     const respStatusStr = String(
-      providerResp.data?.data?.status ??
+      providerResp.data?.data?.transaction_status ??
+        providerResp.data?.data?.status ??
         (typeof providerResp.data?.status === 'string' ? providerResp.data.status : '')
     )
       .trim()
@@ -1902,7 +2094,10 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
               ...txPayload.metadata,
               status_message: okMsg,
               providerResponse: extractMessageFromBody(providerResp.data, okMsg),
-              vtugate_tx_id: String(providerResp.data?.data?.id || providerResp.data?.id || ''),
+              vtugate_tx_id: String(
+                providerResp.data?.data?.transaction_id || providerResp.data?.data?.id || providerResp.data?.id || ''
+              ),
+              vtugate_external_reference: String(providerResp.data?.data?.external_reference || ''),
             },
           }),
         }).catch(() => undefined);
@@ -2225,22 +2420,48 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
       res.status(400).json({ success: false, message: 'VTUGate API key is not configured.' });
       return;
     }
-    const reference = String(req.body?.reference || '').trim();
-    if (!reference) {
-      res.status(400).json({ success: false, message: 'Transaction reference is required.' });
+    const transactionId = String(req.body?.transaction_id ?? req.body?.transactionId ?? '').trim();
+    const externalReference = String(
+      req.body?.external_reference ?? req.body?.externalReference ?? ''
+    ).trim();
+    const clientReference = String(
+      req.body?.client_reference ?? req.body?.clientReference ?? ''
+    ).trim();
+    const legacyReference = String(req.body?.reference ?? '').trim();
+
+    const params: Record<string, string> = {};
+    if (transactionId) params.transaction_id = transactionId;
+    else if (externalReference) params.external_reference = externalReference;
+    else if (clientReference) params.client_reference = clientReference;
+    else if (legacyReference) {
+      if (legacyReference.toUpperCase().startsWith('NZ-')) params.client_reference = legacyReference;
+      else params.external_reference = legacyReference;
+    }
+
+    if (Object.keys(params).length === 0) {
+      res.status(400).json({
+        success: false,
+        message: 'Provide transaction_id, external_reference, or client_reference.',
+      });
       return;
     }
+    if (req.body?.requery !== undefined) {
+      params.requery = String(Boolean(req.body.requery));
+    }
+
+    const referenceLabel =
+      params.transaction_id || params.external_reference || params.client_reference || '';
     const { apiV1Url } = getValidatedVtugateUrls();
     const url = `${apiV1Url}/transactionstatus`;
     const started = Date.now();
-    const resp = await vtugatePostForm(url, { reference }, apiKey, VTUGATE_TIMEOUT_MS);
+    const resp = await vtugatePostForm(url, params, apiKey, VTUGATE_TIMEOUT_MS);
     await recordProviderLog(
       {
         action: 'transaction_status',
         method: 'POST',
         endpoint: url,
-        reference,
-        request: { reference },
+        reference: referenceLabel,
+        request: { url, method: 'POST', params },
         responseStatus: resp.status,
         response: resp.data || { error: resp.error },
         durationMs: Date.now() - started,
@@ -2252,6 +2473,7 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
     res.status(resp.ok ? 200 : resp.status || 502).json({
       success: resp.ok,
       endpoint: url,
+      httpStatus: resp.status,
       data: resp.data,
       message: resp.ok
         ? extractMessageFromBody(resp.data, 'Transaction status retrieved.')
@@ -2273,17 +2495,25 @@ export function registerVtugateRoutes(app: Express, deps: PlusOneDataRouteDeps) 
       res.status(400).json({ success: false, message: 'VTUGate API key is not configured.' });
       return;
     }
+    const allowedParams = ['page', 'per_page', 'search', 'status', 'service_type', 'date_range', 'channel', 'sort_by', 'order'];
+    const params: Record<string, string> = {};
+    for (const key of allowedParams) {
+      const val = req.body?.[key];
+      if (val !== undefined && val !== null && String(val).trim() !== '') {
+        params[key] = String(val).trim();
+      }
+    }
     const { apiV1Url } = getValidatedVtugateUrls();
     const url = `${apiV1Url}/transactionhistory`;
     const started = Date.now();
-    const resp = await vtugatePostForm(url, {}, apiKey, VTUGATE_TIMEOUT_MS);
+    const resp = await vtugatePostForm(url, params, apiKey, VTUGATE_TIMEOUT_MS);
     await recordProviderLog(
       {
         action: 'transaction_history',
         method: 'POST',
         endpoint: url,
         reference: `HIST-${Date.now()}`,
-        request: { contentType: 'application/x-www-form-urlencoded' },
+        request: { url, method: 'POST', params },
         responseStatus: resp.status,
         response: resp.data || { error: resp.error },
         durationMs: Date.now() - started,
