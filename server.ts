@@ -39,6 +39,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+const IS_VERCEL = Boolean(process.env.VERCEL);
 
 // Fixed, trusted PocketBase Cloud upstream (never user-supplied to prevent SSRF)
 const POCKETBASE_UPSTREAM = 'https://fr7umpmrxb1h59o.pwz5.pocketbasecloud.com';
@@ -54,7 +55,9 @@ const ALLOWED_MIGRATION_TABLES = new Set([
   'categories',
 ]);
 
-async function startServer() {
+let runServerBootChecks: (() => void) | null = null;
+
+export function createApp() {
   const app = express();
   app.disable('x-powered-by');
   app.use((_req: Request, res: Response, next) => {
@@ -13069,6 +13072,23 @@ async function startServer() {
     }
   });
 
+  runServerBootChecks = () => {
+    // Auto-ensure PocketBase easybuy_products collection on boot if server admin credentials exist
+    resolveServerPbSuperuserToken({ headers: {} } as Request, false)
+      .then((su) => {
+        if (su) return ensurePbEasyBuyProductsCollectionOnServer(su);
+        return null;
+      })
+      .catch(() => {});
+  };
+
+  return app;
+}
+
+export const app = createApp();
+export default app;
+
+async function startServer() {
   // Ensure PWA manifest & service worker headers are always compliant on Web + PWABuilder
   app.use((req: Request, res: Response, next) => {
     if (req.path === '/manifest.json' || req.path === '/manifest.webmanifest') {
@@ -13101,17 +13121,13 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Naznet Market server running on http://0.0.0.0:${PORT}`);
-    // Auto-ensure PocketBase easybuy_products collection on boot if server admin credentials exist
-    resolveServerPbSuperuserToken({ headers: {} } as Request, false)
-      .then((su) => {
-        if (su) return ensurePbEasyBuyProductsCollectionOnServer(su);
-        return null;
-      })
-      .catch(() => {});
+    runServerBootChecks?.();
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+if (!IS_VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

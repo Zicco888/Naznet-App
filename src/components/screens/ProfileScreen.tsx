@@ -159,6 +159,17 @@ export const ProfileScreen: React.FC = () => {
     isUserAuthenticated(user) &&
     (isUserAdmin(user) || pbVerifiedRole === 'admin' || pbVerifiedRole === 'super_admin');
 
+  const openAdminTab = (tab: 'Dashboard' | 'VTUGate') => {
+    if (!isAdminUser) return;
+    try {
+      sessionStorage.setItem('naznet_admin_initial_tab', tab);
+      window.dispatchEvent(new CustomEvent('naznet_admin_open_tab', { detail: tab }));
+    } catch {
+      // ignore storage errors
+    }
+    navigateTo('admin');
+  };
+
   const handleQuickAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -339,11 +350,7 @@ export const ProfileScreen: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => {
-                  if (isAdminUser) {
-                    navigateTo('admin');
-                  }
-                }}
+                onClick={() => openAdminTab('Dashboard')}
                 className="w-full flex items-center justify-between p-3 rounded-2xl bg-purple-600 hover:bg-purple-500 transition text-left"
               >
                 <div className="flex items-center gap-3">
@@ -351,9 +358,28 @@ export const ProfileScreen: React.FC = () => {
                     <LayoutDashboard className="w-4 h-4 text-white" />
                   </div>
                   <div>
-                    <h3 className="text-xs font-black text-white">Admin Dashboard</h3>
+                    <h3 className="text-xs font-black text-white">Admin Panel</h3>
                     <p className="text-[10px] text-purple-100">
-                      Referral settings, users, orders & withdrawals
+                      Referral settings, users, orders &amp; withdrawals
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight className="w-4 h-4 text-white" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openAdminTab('VTUGate')}
+                className="w-full flex items-center justify-between p-3 rounded-2xl bg-blue-600 hover:bg-blue-500 transition text-left"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
+                    <ShieldCheck className="w-4 h-4 text-white" />
+                  </div>
+                  <div>
+                    <h3 className="text-xs font-black text-white">VTUGate Settings</h3>
+                    <p className="text-[10px] text-blue-100">
+                      Sync VTUGate plans, balance &amp; connection
                     </p>
                   </div>
                 </div>
@@ -615,24 +641,43 @@ export const ProfileScreen: React.FC = () => {
           </div>
         </div>
 
-        {/* Admin Dashboard Quick Access — visible only when PocketBase users.role === 'admin' */}
+        {/* Admin Panel & VTUGate Quick Access — strictly visible only for verified admins */}
         {isAdminUser && (
-          <button
-            type="button"
-            onClick={() => navigateTo('admin')}
-            className="w-full flex items-center justify-between px-4 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white border border-purple-500/30 shadow-sm transition group active:scale-[0.99]"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-purple-500/20 border border-purple-400/30 text-purple-200 flex items-center justify-center shrink-0">
-                <LayoutDashboard className="w-4 h-4" />
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => openAdminTab('Dashboard')}
+              className="flex items-center justify-between px-3.5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white border border-purple-500/35 shadow-sm transition group active:scale-[0.99]"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-purple-500/20 border border-purple-400/30 text-purple-200 flex items-center justify-center shrink-0">
+                  <LayoutDashboard className="w-4 h-4" />
+                </div>
+                <div className="text-left min-w-0">
+                  <div className="text-xs font-bold text-white truncate">Admin Panel</div>
+                  <div className="text-[10px] text-slate-400 truncate">Manage app</div>
+                </div>
               </div>
-              <div className="text-left">
-                <div className="text-xs font-bold text-white">Go to Admin Dashboard</div>
-                <div className="text-[10px] text-slate-400">Manage users, orders & referral settings</div>
+              <ChevronRight className="w-3.5 h-3.5 text-purple-300 shrink-0 group-hover:translate-x-0.5 transition-transform" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openAdminTab('VTUGate')}
+              className="flex items-center justify-between px-3.5 py-3 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white border border-blue-500/35 shadow-sm transition group active:scale-[0.99]"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-blue-500/20 border border-blue-400/30 text-blue-200 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-4 h-4" />
+                </div>
+                <div className="text-left min-w-0">
+                  <div className="text-xs font-bold text-white truncate">VTUGate Settings</div>
+                  <div className="text-[10px] text-slate-400 truncate">Plans &amp; sync</div>
+                </div>
               </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-purple-300 group-hover:translate-x-0.5 transition-transform" />
-          </button>
+              <ChevronRight className="w-3.5 h-3.5 text-blue-300 shrink-0 group-hover:translate-x-0.5 transition-transform" />
+            </button>
+          </div>
         )}
 
         {/* KYC LEVEL CARD */}
