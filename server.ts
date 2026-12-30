@@ -25,8 +25,8 @@ import {
   type StarLevelConfigItem,
 } from './server/starLevelsRoutes.ts';
 import { registerEasyBuyActivityRoutes } from './server/easyBuyActivityRoutes.ts';
-import { registerPlusOneDataRoutes } from './server/plusOneDataRoutes.ts';
-import { registerVtugateRoutes } from './server/vtugateRoutes.ts';
+import { registerPlusOneDataRoutes, setDataFailoverBridge } from './server/plusOneDataRoutes.ts';
+import { registerMaskawaRoutes } from './server/maskawaRoutes.ts';
 import {
   registerMonnifyEasyBuyRoutes,
   getServerUserEasyBuyBalance,
@@ -12986,7 +12986,7 @@ export function createApp() {
       getServerUserMainBalance(userId, suToken, userToken),
   });
 
-  registerVtugateRoutes(app, {
+  const maskawaBridge = registerMaskawaRoutes(app, {
     pocketbaseUpstream: POCKETBASE_UPSTREAM,
     resolveServerPbSuperuserToken: async (req, allowIncomingHeader = false) => {
       try {
@@ -13025,6 +13025,7 @@ export function createApp() {
     getServerUserMainBalance: (userId, suToken, userToken) =>
       getServerUserMainBalance(userId, suToken, userToken),
   });
+  setDataFailoverBridge(maskawaBridge);
 
   app.all('/api/pb/*', async (req: Request, res: Response) => {
     try {

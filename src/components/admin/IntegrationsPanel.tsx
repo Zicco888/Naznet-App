@@ -33,7 +33,6 @@ import {
 import { buildStaffAuthHeaders } from '../../lib/staffManagement';
 import { getActiveEasyBuyStaffSession } from '../../lib/easyBuyStaffApi';
 import { EMAILJS_CONFIG } from '../../lib/emailjs';
-import { VtuProvidersCard } from './VtuProvidersCard';
 
 type IntegrationStatus = 'active' | 'inactive' | 'needs_attention' | 'error';
 
@@ -893,9 +892,6 @@ export const IntegrationsPanel: React.FC<IntegrationsPanelProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Separate VTU Data Provider Cards (PlusOneData + VTUGate Managed Mode) */}
-      <VtuProvidersCard onNotify={onNotify} />
 
       {/* Search + Status Filter Controls */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">

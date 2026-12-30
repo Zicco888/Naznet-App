@@ -34,7 +34,7 @@ import {
 import { pbEnsureDataPlansCollection, getAdminPocketBase } from '../../lib/pocketbaseClient';
 import { PbAdminPinSetupModal } from '../modals/PbAdminPinSetupModal';
 import { AirtimeSettingsCard } from './AirtimeSettingsCard';
-import { VtugatePricingLedger } from './VtugatePricingLedger';
+import { MaskawaPricingLedger } from './MaskawaPricingLedger';
 import {
   ActiveDataProvider,
   PlusOneMarkupMode,
@@ -102,6 +102,87 @@ function getTypeDotColor(type: string): string {
   return 'bg-sky-400';
 }
 
+const LEDGER_NETWORK_RANK: Record<string, number> = {
+  mtn: 1,
+  airtel: 2,
+  glo: 3,
+  '9mobile': 4,
+};
+
+function parseLedgerSizeMb(item: PocketBaseDataPlan): number {
+  const fromField = Number(item.sizeMb || 0);
+  if (Number.isFinite(fromField) && fromField > 0) return fromField;
+  const raw = String(item.displayName || item.size || '')
+    .toUpperCase()
+    .replace(/(\d+)\s*\.\s*(\d+)/g, '$1.$2')
+    .trim();
+  const match = raw.match(/(\d+(?:\.\d+)?)\s*(TB|GB|MB)\b/i);
+  if (!match) return Number.POSITIVE_INFINITY;
+  const val = parseFloat(match[1]);
+  const unit = match[2].toUpperCase();
+  if (!Number.isFinite(val) || val <= 0) return Number.POSITIVE_INFINITY;
+  if (unit === 'TB') return Math.round(val * 1024 * 1024);
+  if (unit === 'GB') return Math.round(val * 1024);
+  return Math.round(val);
+}
+
+function parseLedgerValidityDays(validityRaw: string, fallbackText?: string): number {
+  const parseStr = (txt: string): number => {
+    const s = String(txt || '').trim().toLowerCase();
+    if (!s) return 0;
+    let m = s.match(/(\d+)\s*(?:day|days|d)\b/);
+    if (m) return Number(m[1]);
+    m = s.match(/(\d+)\s*(?:week|weeks|wk|wks)\b/);
+    if (m) return Number(m[1]) * 7;
+    m = s.match(/(\d+)\s*(?:month|months|mo|mos)\b/);
+    if (m) return Number(m[1]) * 30;
+    m = s.match(/(\d+)\s*(?:year|years|yr|yrs)\b/);
+    if (m) return Number(m[1]) * 365;
+    m = s.match(/(\d+)\s*(?:hour|hours|hr|hrs)\b/);
+    if (m) return Number(m[1]) <= 24 ? 1 : Math.ceil(Number(m[1]) / 24);
+    if (/\bdaily\b/.test(s)) return 1;
+    if (/\bweekly\b/.test(s)) return 7;
+    if (/\bmonthly\b/.test(s)) return 30;
+    if (/^\d+$/.test(s)) return Number(s);
+    return 0;
+  };
+  return parseStr(validityRaw) || parseStr(fallbackText || '') || Number.POSITIVE_INFINITY;
+}
+
+function sortPricingLedgerPlans(plans: PocketBaseDataPlan[]): PocketBaseDataPlan[] {
+  return [...plans].sort((a, b) => {
+    // 1. All Active plans first, all Hidden/inactive plans below them
+    const activeDiff = (a.isActive ? 0 : 1) - (b.isActive ? 0 : 1);
+    if (activeDiff !== 0) return activeDiff;
+
+    // 2. Network
+    const netA = String(a.network || '').trim().toLowerCase();
+    const netB = String(b.network || '').trim().toLowerCase();
+    const rankA = LEDGER_NETWORK_RANK[netA] ?? 99;
+    const rankB = LEDGER_NETWORK_RANK[netB] ?? 99;
+    if (rankA !== rankB) return rankA - rankB;
+    if (netA !== netB) return netA.localeCompare(netB);
+
+    // 3. Plan size ascending (e.g. 500MB, 1GB, 2GB...)
+    const sizeA = parseLedgerSizeMb(a);
+    const sizeB = parseLedgerSizeMb(b);
+    if (sizeA !== sizeB) return sizeA - sizeB;
+
+    // 4. Validity ascending
+    const valA = parseLedgerValidityDays(a.validity, a.displayName || a.size);
+    const valB = parseLedgerValidityDays(b.validity, b.displayName || b.size);
+    if (valA !== valB) return valA - valB;
+    const valCmp = String(a.validity || '').localeCompare(String(b.validity || ''));
+    if (valCmp !== 0) return valCmp;
+
+    // Deterministic tie-breakers
+    const typeCmp = String(a.type || '').localeCompare(String(b.type || ''));
+    if (typeCmp !== 0) return typeCmp;
+    if (a.sellingPrice !== b.sellingPrice) return a.sellingPrice - b.sellingPrice;
+    return String(a.id || '').localeCompare(String(b.id || ''));
+  });
+}
+
 interface PricingManagementProps {
   currentRole: string;
   showToast: (msg: string) => void;
@@ -146,8 +227,8 @@ export const PricingManagement: React.FC<PricingManagementProps> = ({
   const [isProvisioning, setIsProvisioning] = useState(false);
   const [showPbAdminModal, setShowPbAdminModal] = useState(false);
 
-  // Provider Switch Tab: PlusOneData (default) | VTUGate | All Providers
-  const [providerTab, setProviderTab] = useState<'plusonedata' | 'vtugate' | 'all'>('plusonedata');
+  // Provider Switch Tab: PlusOneData (default) | Maskawa | All Providers
+  const [providerTab, setProviderTab] = useState<'plusonedata' | 'maskawa' | 'all'>('plusonedata');
 
   // Two-level Filter States
   const [selectedNetwork, setSelectedNetwork] = useState<string>('All');
@@ -1199,40 +1280,49 @@ export const PricingManagement: React.FC<PricingManagementProps> = ({
     }
   }, [dynamicDataTypes, selectedDataType]);
 
-  const filteredList = pricingList.filter((item) => {
-    if (selectedNetwork !== 'All' && item.network.toLowerCase() !== selectedNetwork.toLowerCase()) {
-      return false;
-    }
-    if (selectedDataType !== 'All' && (item.type || 'SME').toLowerCase() !== selectedDataType.toLowerCase()) {
-      return false;
-    }
-    if (searchQuery.trim()) {
-      const q = searchQuery.trim().toLowerCase();
-      const qCompact = q.replace(/\s+/g, '');
-      const displayLower = String(item.displayName || item.size || '').toLowerCase();
-      const displayCompact = displayLower.replace(/\s+/g, '');
-      const origLower = String(item.providerOriginalName || '').toLowerCase();
-      const statusText = item.isActive ? 'active' : 'hidden';
-      const planIdStr = String(
-        item.providerPlanId || providerConfig?.planMappings?.[item.id]?.providerPlanId || ''
-      ).toLowerCase();
-      return (
-        item.network.toLowerCase().includes(q) ||
-        displayLower.includes(q) ||
-        displayCompact.includes(qCompact) ||
-        (origLower && origLower.includes(q)) ||
-        (item.type && item.type.toLowerCase().includes(q)) ||
-        (item.subtype && item.subtype.toLowerCase().includes(q)) ||
-        (planIdStr && planIdStr.includes(q)) ||
-        (item.validity && item.validity.toLowerCase().includes(q)) ||
-        statusText === q ||
-        (!item.isActive && q === 'inactive') ||
-        String(item.sellingPrice).includes(q) ||
-        String(item.providerCost).includes(q)
-      );
-    }
-    return true;
-  });
+  const liveActiveCount = useMemo(
+    () => pricingList.filter((item) => item.isActive).length,
+    [pricingList]
+  );
+  const liveHiddenCount = pricingList.length - liveActiveCount;
+
+  const filteredList = useMemo(() => {
+    const matched = pricingList.filter((item) => {
+      if (selectedNetwork !== 'All' && item.network.toLowerCase() !== selectedNetwork.toLowerCase()) {
+        return false;
+      }
+      if (selectedDataType !== 'All' && (item.type || 'SME').toLowerCase() !== selectedDataType.toLowerCase()) {
+        return false;
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        const qCompact = q.replace(/\s+/g, '');
+        const displayLower = String(item.displayName || item.size || '').toLowerCase();
+        const displayCompact = displayLower.replace(/\s+/g, '');
+        const origLower = String(item.providerOriginalName || '').toLowerCase();
+        const statusText = item.isActive ? 'active' : 'hidden';
+        const planIdStr = String(
+          item.providerPlanId || providerConfig?.planMappings?.[item.id]?.providerPlanId || ''
+        ).toLowerCase();
+        return (
+          item.network.toLowerCase().includes(q) ||
+          displayLower.includes(q) ||
+          displayCompact.includes(qCompact) ||
+          (origLower && origLower.includes(q)) ||
+          (item.type && item.type.toLowerCase().includes(q)) ||
+          (item.subtype && item.subtype.toLowerCase().includes(q)) ||
+          (planIdStr && planIdStr.includes(q)) ||
+          (item.validity && item.validity.toLowerCase().includes(q)) ||
+          statusText === q ||
+          (!item.isActive && q === 'inactive') ||
+          String(item.sellingPrice).includes(q) ||
+          String(item.providerCost).includes(q)
+        );
+      }
+      return true;
+    });
+    return sortPricingLedgerPlans(matched);
+  }, [pricingList, selectedNetwork, selectedDataType, searchQuery, providerConfig]);
 
   const providerSwitchTabs = (
     <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-2 flex flex-wrap items-center gap-2">
@@ -1254,17 +1344,17 @@ export const PricingManagement: React.FC<PricingManagementProps> = ({
 
       <button
         type="button"
-        onClick={() => setProviderTab('vtugate')}
+        onClick={() => setProviderTab('maskawa')}
         className={`flex-1 min-w-[140px] px-4 py-2.5 rounded-xl text-xs font-black transition inline-flex items-center justify-center gap-2 cursor-pointer border ${
-          providerTab === 'vtugate'
-            ? 'bg-gradient-to-r from-blue-600 to-indigo-700 text-white border-blue-400/50 shadow-lg shadow-blue-900/40'
-            : 'bg-slate-950/60 text-slate-300 border-slate-800 hover:border-blue-500/40 hover:text-white'
+          providerTab === 'maskawa'
+            ? 'bg-gradient-to-r from-amber-600 to-orange-700 text-white border-amber-400/50 shadow-lg shadow-amber-900/40'
+            : 'bg-slate-950/60 text-slate-300 border-slate-800 hover:border-amber-500/40 hover:text-white'
         }`}
       >
         <ShieldCheck className="w-3.5 h-3.5" />
-        <span>VTUGate</span>
+        <span>Maskawa</span>
         <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black bg-white/15 uppercase">
-          Managed
+          Backup
         </span>
       </button>
 
@@ -1283,16 +1373,11 @@ export const PricingManagement: React.FC<PricingManagementProps> = ({
     </div>
   );
 
-  if (providerTab === 'vtugate') {
+  if (providerTab === 'maskawa') {
     return (
       <div className="space-y-6 mt-6 animate-in fade-in duration-200">
         {providerSwitchTabs}
-        <VtugatePricingLedger
-          canEdit={canEdit}
-          showToast={showToast}
-          showHeaderBanner={true}
-          showProviderBadge={false}
-        />
+        <MaskawaPricingLedger canEdit={canEdit} showToast={showToast} />
       </div>
     );
   }
@@ -2039,11 +2124,19 @@ export const PricingManagement: React.FC<PricingManagementProps> = ({
       {/* Pricing Table Card */}
       <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Layers className="w-4 h-4 text-[#AF2EBF]" />
             <h3 className="text-sm font-bold text-white">
               Live PlusOneData Pricing Ledger ({filteredList.length} Plans)
             </h3>
+            <span
+              className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-800 text-slate-200 border border-slate-700"
+              title="Live catalog active vs hidden plan count"
+            >
+              <span className="text-emerald-300">{liveActiveCount} Active</span>
+              <span className="text-slate-500"> / </span>
+              <span className="text-slate-400">{liveHiddenCount} Hidden</span>
+            </span>
             {providerTab === 'all' && (
               <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-[#AF2EBF]/25 text-purple-200 border border-[#AF2EBF]/40 uppercase">
                 PlusOneData
@@ -3277,12 +3370,7 @@ export const PricingManagement: React.FC<PricingManagementProps> = ({
 
       {providerTab === 'all' && (
         <div className="pt-2 border-t border-slate-800/80">
-          <VtugatePricingLedger
-            canEdit={canEdit}
-            showToast={showToast}
-            showHeaderBanner={true}
-            showProviderBadge={true}
-          />
+          <MaskawaPricingLedger canEdit={canEdit} showToast={showToast} />
         </div>
       )}
 

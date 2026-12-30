@@ -818,39 +818,16 @@ export const TransactionsScreen: React.FC = () => {
                           ? 'NEPA'
                           : tx.type;
                         const isVtu = isVtuTransaction(tx);
-                        const rawProv = String(
-                          tx.providerUsed ||
-                            tx.metadata?.provider_used ||
-                            tx.provider ||
-                            tx.metadata?.provider ||
-                            tx.details ||
-                            ''
-                        ).toLowerCase();
-                        const showVtugateBadge = isVtu && rawProv.includes('vtugate');
-                        const showPlusOneBadge =
-                          isVtu && !showVtugateBadge && (rawProv.includes('plusone') || getVtuDisplayKind(tx) === 'DATA');
                         return (
-                          <>
-                            <span
-                              className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase shrink-0 ${
-                                isVtu
-                                  ? 'bg-purple-100 text-[#7C3AED]'
-                                  : 'bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              {badgeLabel}
-                            </span>
-                            {showVtugateBadge && (
-                              <span className="px-1.5 py-0.2 rounded text-[9px] font-bold shrink-0 bg-blue-100 text-blue-800 border border-blue-200">
-                                VTUGate
-                              </span>
-                            )}
-                            {showPlusOneBadge && (
-                              <span className="px-1.5 py-0.2 rounded text-[9px] font-bold shrink-0 bg-purple-600 text-white">
-                                PlusOneData
-                              </span>
-                            )}
-                          </>
+                          <span
+                            className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase shrink-0 ${
+                              isVtu
+                                ? 'bg-purple-100 text-[#7C3AED]'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {badgeLabel}
+                          </span>
                         );
                       })()}
                     </div>

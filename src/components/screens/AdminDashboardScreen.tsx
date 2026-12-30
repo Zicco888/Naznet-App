@@ -123,7 +123,6 @@ import {
   isDeletedUserEntity,
 } from '../../utils/userStorage';
 import { PricingManagement } from '../admin/PricingManagement';
-import { VtugatePricingLedger } from '../admin/VtugatePricingLedger';
 import { AirtimeSettingsCard } from '../admin/AirtimeSettingsCard';
 import { ProfitWithdrawal } from '../admin/ProfitWithdrawal';
 import { WithdrawalRequestsPanel } from '../admin/WithdrawalRequestsPanel';
@@ -792,7 +791,6 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   // Menu items following the VTU & Bills Manager folder
   const bottomNavItems: Array<{ label: string; icon: any; badge?: number }> = [
     { label: 'Pricing Management', icon: Tag },
-    { label: 'VTUGate', icon: ShieldCheck },
     { label: 'Profit Withdrawal', icon: Wallet },
     { label: 'Withdrawal Requests', icon: ArrowUpFromLine, badge: pendingWithdrawalsCount },
     { label: 'Users', icon: UserCheck },
@@ -1251,6 +1249,13 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
       providerCost: Number(t.provider_cost ?? 0) || 0,
       gatewayFee: resolvedGatewayFee,
       method: resolvedMethod,
+      providerUsed: String(t.provider_used || meta.provider_used || '').trim().toLowerCase() || undefined,
+      fallbackAttempted:
+        t.fallback_attempted === true ||
+        String(meta.fallback_attempted || '').toLowerCase() === 'yes' ||
+        meta.fallback_attempted === true,
+      primaryFailureReason:
+        String(t.primary_failure_reason || meta.primary_failure_reason || '').trim() || undefined,
       metadata: meta,
       status:
         String(t.status || '').toLowerCase() === 'completed' ||
@@ -2823,8 +2828,6 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   ? 'EasyBuy Staff Management'
                   : activeNav === 'Pricing Management'
                   ? 'Pricing Management'
-                  : activeNav === 'VTUGate'
-                  ? 'VTUGate Managed Mode'
                   : activeNav === 'API Logs'
                   ? 'Logs > API Logs'
                   : activeNav === 'Debug 500MB'
@@ -3098,21 +3101,6 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
             onOpenApiLogs={() => setActiveNav('API Logs')}
             onOpenDebug500Mb={() => setActiveNav('Debug 500MB')}
           />
-        )}
-
-        {/* -------------------- SECTION: VTUGATE MANAGED MODE -------------------- */}
-        {activeNav === 'VTUGate' && (
-          <div className="pt-6">
-            <VtugatePricingLedger
-              canEdit={
-                isSuperAdmin ||
-                activeStaffRole === 'manager' ||
-                activeStaffRole === 'admin_manager'
-              }
-              showToast={showToast}
-              showHeaderBanner={true}
-            />
-          </div>
         )}
 
         {/* -------------------- SECTION: API LOGS (DEBUG CONSOLE) -------------------- */}
@@ -4723,8 +4711,35 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                                   Naznet P2P
                                 </span>
                               )}
+                              {(() => {
+                                const pu = String(tx.providerUsed || tx.metadata?.provider_used || '').toLowerCase();
+                                if (!pu) return null;
+                                const isMaskawa = pu.includes('maskawa');
+                                const label = isMaskawa ? 'Maskawa' : 'PlusOneData';
+                                const cls = isMaskawa
+                                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                  : 'bg-purple-500/20 text-purple-300 border-purple-500/40';
+                                return (
+                                  <span className={`px-1.5 py-0.2 rounded-md text-[9px] font-black border ${cls}`}>
+                                    {label}
+                                  </span>
+                                );
+                              })()}
+                              {(tx.fallbackAttempted || String(tx.metadata?.fallback_attempted || '').toLowerCase() === 'yes') && (
+                                <span
+                                  className="px-1.5 py-0.2 rounded-md text-[9px] font-black bg-orange-500/25 text-orange-200 border border-orange-400/40"
+                                  title={tx.primaryFailureReason || tx.metadata?.primary_failure_reason || 'Failover triggered'}
+                                >
+                                  Failover
+                                </span>
+                              )}
                             </div>
                             {tx.details ? <span className="block text-[10px] text-slate-400 font-normal">{tx.details}</span> : null}
+                            {(tx.primaryFailureReason || tx.metadata?.primary_failure_reason) ? (
+                              <span className="block text-[10px] text-amber-300/90 font-normal">
+                                Primary reason: {tx.primaryFailureReason || tx.metadata?.primary_failure_reason}
+                              </span>
+                            ) : null}
                           </td>
                           <td className="py-3 px-3 whitespace-nowrap">
                             {methodLabel === 'Paystack' ? (

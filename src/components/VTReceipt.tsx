@@ -259,10 +259,8 @@ export function parseVtReceiptData(tx: Transaction): ParsedVtReceiptData {
     tx.providerUsed || meta.provider_used || tx.provider || meta.provider || ''
   ).trim();
   let provider = 'PlusOneData';
-  if (/vtugate/i.test(providerRaw) || /vtugate/i.test(rawDetails)) {
-    provider = 'VTUGate (Managed)';
-  } else if (/smeplug/i.test(providerRaw) || /smeplug/i.test(rawDetails)) {
-    provider = 'SMEPlug';
+  if (/maskawa/i.test(providerRaw) || /maskawa/i.test(rawDetails)) {
+    provider = 'Maskawa';
   } else if (/plusone/i.test(providerRaw) || /P1#/i.test(rawDetails) || /plusone/i.test(rawDetails)) {
     provider = 'PlusOneData';
   } else if (providerRaw) {
@@ -305,8 +303,11 @@ export function parseVtReceiptData(tx: Transaction): ParsedVtReceiptData {
     }
   }
   if (isFailed && /timeout|timed\s*out|no\s*response/i.test(statusMessage)) {
-    statusMessage = 'No response from provider - Timeout after 30s';
+    statusMessage = 'Request timed out. Your wallet is protected.';
   }
+  statusMessage = statusMessage
+    .replace(/\b(plusonedata|plusone|maskawasub|maskawa)\b/gi, 'Naznet')
+    .trim();
 
   const lowerMsg = statusMessage.toLowerCase();
   const isInvalidPlanError =
@@ -465,7 +466,6 @@ function downloadVtReceiptCanvas(data: ParsedVtReceiptData): void {
   if (data.balanceAfter !== null) {
     rows.push(['Wallet Balance After', `₦${data.balanceAfter.toLocaleString('en-NG')}`]);
   }
-  rows.push(['Provider', data.provider]);
   rows.push(['Status Message', data.statusMessage.slice(0, 56)]);
   if (data.token) {
     rows.push(['Token / e-PIN', data.token]);
@@ -675,7 +675,6 @@ export const VTReceipt: React.FC<VTReceiptProps> = ({
     });
   }
 
-  rows.push({ label: 'Provider', value: data.provider });
   rows.push({
     label: 'Status Message',
     value: data.statusMessage,

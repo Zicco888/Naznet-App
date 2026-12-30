@@ -2,6 +2,20 @@ import type { Express, Request, Response } from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import type { DataFailoverBridge } from './maskawaRoutes.ts';
+import {
+  isInvalidPhoneError,
+  isOutOfStockError,
+  isProviderLowBalanceError,
+  parseSizeToMbStrict,
+  parseValidityDaysStrict,
+  type ProviderCallOutcome,
+} from './maskawaProvider.ts';
+
+let activeFailoverBridge: DataFailoverBridge | null = null;
+export function setDataFailoverBridge(bridge: DataFailoverBridge | null): void {
+  activeFailoverBridge = bridge;
+}
 
 export interface PlusOneSuperAdminCaller {
   staffId: string;
@@ -1769,14 +1783,6 @@ export function registerPlusOneDataRoutes(app: Express, deps: PlusOneDataRouteDe
         updatedFields.push({ name: 'provider', type: 'text', required: false });
         changed = true;
       }
-      if (!hasField('vtugate_price')) {
-        updatedFields.push({ name: 'vtugate_price', type: 'number', required: false });
-        changed = true;
-      }
-      if (!hasField('vtugate_reliability')) {
-        updatedFields.push({ name: 'vtugate_reliability', type: 'text', required: false });
-        changed = true;
-      }
 
       if (!changed) return true;
 
@@ -2141,9 +2147,9 @@ export function registerPlusOneDataRoutes(app: Express, deps: PlusOneDataRouteDe
       const customNamesMap = await loadCustomPlanNamesMap(suToken || lastSeenSuToken);
       const parsed: SyncedLiveDataPlan[] = [];
       for (const row of pbResult.rows) {
-        // Strictly separate providers: PlusOneData never loads or overwrites VTUGate rows
+        // Strictly separate providers: PlusOneData never loads or overwrites Maskawa rows
         const rowProvider = String(row?.provider || '').trim().toLowerCase();
-        if (rowProvider === 'vtugate') continue;
+        if (rowProvider === 'maskawa') continue;
         const mapped = pbRowToSyncedPlan(row, customNamesMap);
         if (mapped) parsed.push(mapped);
       }
@@ -4513,6 +4519,39 @@ export function registerPlusOneDataRoutes(app: Express, deps: PlusOneDataRouteDe
     }
   });
 
+  app.get('/api/admin/plusone/live-catalog', async (req: Request, res: Response) => {
+    try {
+      const admin = await deps.resolveSuperAdminCaller(req);
+      if (!admin) {
+        res.status(401).json({ success: false, message: 'Admin authorization required.' });
+        return;
+      }
+      const suToken = await deps.resolveServerPbSuperuserToken(req, true);
+      if (suToken) rememberSuToken(suToken);
+
+      const liveFetch = await fetchLiveFromPlusOne(suToken);
+      if (!liveFetch.ok) {
+        res.status(liveFetch.invalidKey ? 401 : 502).json({
+          success: false,
+          message: liveFetch.error || 'Failed to fetch live PlusOneData catalog.',
+        });
+        return;
+      }
+
+      res.status(200).json({
+        success: true,
+        fetchedAt: new Date().toISOString(),
+        endpointUsed: liveFetch.endpointUsed,
+        total: liveFetch.plans.length,
+        discoveredDataTypes: liveFetch.parseStats.discoveredDataTypes,
+        dataTypesByNetwork: liveFetch.parseStats.dataTypesByNetwork,
+        plans: liveFetch.plans,
+      });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to load live PlusOneData catalog.' });
+    }
+  });
+
   app.post('/api/admin/plusone/fix-mismatched-ids', async (req: Request, res: Response) => {
     try {
       const admin = await deps.resolveSuperAdminCaller(req);
@@ -5933,15 +5972,40 @@ export function registerPlusOneDataRoutes(app: Express, deps: PlusOneDataRouteDe
       }
 
       const resolvedKey = await resolvePlusOneApiKey(suToken);
+      let prePrimarySkipReason: string | null = null;
+      const customerPlanForFailover = {
+        id: livePlan.id,
+        pbRecordId: livePlan.pbRecordId,
+        network,
+        type: planType,
+        name: `${planSize} ${planValidity}`.trim(),
+        sizeMb: livePlan.sizeMb || parseSizeToMbStrict(planSize),
+        validityLabel: planValidity,
+        validityDays: parseValidityDaysStrict(planValidity || planSize),
+        providerCost: buyPrice,
+        sellingPrice,
+      };
+      const canFallbackToMaskawa = async (): Promise<boolean> => {
+        if (!activeFailoverBridge) return false;
+        const chk = await activeFailoverBridge.canAttemptMaskawaFallback(
+          suToken,
+          customerPlanForFailover
+        );
+        return chk.ok;
+      };
+
       if (config.activeProvider === 'plusonedata') {
         if (!resolvedKey.key) {
-          res.status(503).json({
-            success: false,
-            message: 'Data provider is not configured yet. Please contact Admin.',
-          });
-          return;
-        }
-        if (!providerPlanId) {
+          if (await canFallbackToMaskawa()) {
+            prePrimarySkipReason = 'PlusOneData API key not configured';
+          } else {
+            res.status(503).json({
+              success: false,
+              message: 'Service temporarily unavailable. Please try again shortly.',
+            });
+            return;
+          }
+        } else if (!providerPlanId) {
           const staleMsg = 'This plan ID is stale - Please re-sync';
           lastStalePlanAlert = {
             timestamp: new Date().toISOString(),
@@ -5949,16 +6013,17 @@ export function registerPlusOneDataRoutes(app: Express, deps: PlusOneDataRouteDe
             planLabel: `${network} ${planSize} (${planType})`,
             message: staleMsg,
           };
-          res.status(400).json({
-            success: false,
-            code: 'STALE_PLAN_ID',
-            message: staleMsg,
-          });
-          return;
-        }
-
-        // STALE ID GUARD: Block purchase BEFORE debit if provider_plan_id was NOT in the last sync response!
-        if (lastSyncIds.size > 0 && !lastSyncIds.has(providerPlanId)) {
+          if (await canFallbackToMaskawa()) {
+            prePrimarySkipReason = staleMsg;
+          } else {
+            res.status(400).json({
+              success: false,
+              code: 'STALE_PLAN_ID',
+              message: 'This plan is temporarily unavailable. Please try another plan.',
+            });
+            return;
+          }
+        } else if (lastSyncIds.size > 0 && !lastSyncIds.has(providerPlanId)) {
           const staleMsg = 'This plan ID is stale - Please re-sync';
           lastStalePlanAlert = {
             timestamp: new Date().toISOString(),
@@ -5998,93 +6063,102 @@ export function registerPlusOneDataRoutes(app: Express, deps: PlusOneDataRouteDe
             },
             suToken
           );
-          res.status(400).json({
-            success: false,
-            code: 'STALE_PLAN_ID',
-            refunded: false,
-            newBalance: preDebitBalance,
-            message: staleMsg,
-          });
-          return;
-        }
-
-        // PRE-DEBIT FRESH PROVIDER BALANCE CHECK (uses provider_cost, NOT selling_price!)
-        // Always fetch live balance from PlusOneData GET /api/user/ before charging the user's wallet.
-        let providerBalance: number | null = null;
-        const balRes = await callPlusOneApi({
-          action: 'get_balance',
-          method: 'GET',
-          path: '/api/user/',
-          reference: `${reference}-PREBAL`,
-          suToken,
-          allowSchemeRetry: true,
-          skipLog: true,
-        });
-        if (balRes.ok && balRes.data) {
-          const balInfo = extractWalletBalanceFromPlusOnePayload(balRes.data);
-          if (balInfo.balance !== null) {
-            providerBalance = balInfo.balance;
-            lastBalanceSnapshot = {
-              balance: balInfo.balance,
-              username: balInfo.username,
-              accountName: balInfo.accountName,
-              fetchedAt: new Date().toISOString(),
-              invalidKey: false,
-            };
+          if (await canFallbackToMaskawa()) {
+            prePrimarySkipReason = staleMsg;
+          } else {
+            res.status(400).json({
+              success: false,
+              code: 'STALE_PLAN_ID',
+              refunded: false,
+              newBalance: preDebitBalance,
+              message: 'This plan is temporarily unavailable. Please try another plan.',
+            });
+            return;
           }
         }
 
-        if (providerBalance !== null && buyPrice > 0 && providerBalance < buyPrice) {
-          const alertMsg = `PlusOneData balance low: ₦${providerBalance.toLocaleString()} - Need to fund wallet - Plan ${providerPlanId} cost is ₦${buyPrice.toLocaleString()}`;
-          lastLowBalanceAlert = {
-            timestamp: new Date().toISOString(),
-            available: providerBalance,
-            required: buyPrice,
-            planLabel: `${network} ${planSize} (${planType}) #${providerPlanId}`,
-            message: alertMsg,
-          };
-          console.warn(`[PlusOneData][ALERT] ${alertMsg}`);
-          await recordPlusOneLog(
-            {
-              action: 'buy_data',
-              method: 'POST',
-              endpoint: '/api/data/',
-              reference,
-              userId: authUser.id,
-              userName: authUser.name || authUser.phone || authUser.email,
-              phoneRaw,
-              phoneSent: phone,
-              planName: `${network} ${planSize}`,
-              planIdSent: livePlan.pbRecordId || livePlan.id,
-              variationIdSent: providerPlanId,
-              networkSent: `${network} (${providerNetworkId})`,
-              dataTypeSent: planType,
-              amountSent: sellingPrice,
-              providerCost: buyPrice,
-              request: {
-                network: providerNetworkId,
-                mobile_number: phone,
-                plan: providerPlanId,
-                plan_type: planType,
-                required_cost: buyPrice,
-                provider_balance: providerBalance,
-              },
-              responseStatus: 503,
-              response: { alert: 'LOW_BALANCE', message: alertMsg },
-              durationMs: 0,
-              ok: false,
-              error: alertMsg,
-            },
-            suToken
-          );
-          res.status(503).json({
-            success: false,
-            code: 'PROVIDER_LOW_BALANCE',
-            refunded: false,
-            newBalance: preDebitBalance,
-            message: 'Service temporarily unavailable, try another plan',
+        // PRE-DEBIT FRESH PROVIDER BALANCE CHECK (uses provider_cost, NOT selling_price!)
+        if (!prePrimarySkipReason && resolvedKey.key) {
+          let providerBalance: number | null = null;
+          const balRes = await callPlusOneApi({
+            action: 'get_balance',
+            method: 'GET',
+            path: '/api/user/',
+            reference: `${reference}-PREBAL`,
+            suToken,
+            allowSchemeRetry: true,
+            skipLog: true,
           });
-          return;
+          if (balRes.ok && balRes.data) {
+            const balInfo = extractWalletBalanceFromPlusOnePayload(balRes.data);
+            if (balInfo.balance !== null) {
+              providerBalance = balInfo.balance;
+              lastBalanceSnapshot = {
+                balance: balInfo.balance,
+                username: balInfo.username,
+                accountName: balInfo.accountName,
+                fetchedAt: new Date().toISOString(),
+                invalidKey: false,
+              };
+            }
+          }
+
+          if (providerBalance !== null && buyPrice > 0 && providerBalance < buyPrice) {
+            const alertMsg = `PlusOneData balance low: ₦${providerBalance.toLocaleString()} - Need to fund wallet - Plan ${providerPlanId} cost is ₦${buyPrice.toLocaleString()}`;
+            lastLowBalanceAlert = {
+              timestamp: new Date().toISOString(),
+              available: providerBalance,
+              required: buyPrice,
+              planLabel: `${network} ${planSize} (${planType}) #${providerPlanId}`,
+              message: alertMsg,
+            };
+            console.warn(`[PlusOneData][ALERT] ${alertMsg}`);
+            await recordPlusOneLog(
+              {
+                action: 'buy_data',
+                method: 'POST',
+                endpoint: '/api/data/',
+                reference,
+                userId: authUser.id,
+                userName: authUser.name || authUser.phone || authUser.email,
+                phoneRaw,
+                phoneSent: phone,
+                planName: `${network} ${planSize}`,
+                planIdSent: livePlan.pbRecordId || livePlan.id,
+                variationIdSent: providerPlanId,
+                networkSent: `${network} (${providerNetworkId})`,
+                dataTypeSent: planType,
+                amountSent: sellingPrice,
+                providerCost: buyPrice,
+                request: {
+                  network: providerNetworkId,
+                  mobile_number: phone,
+                  plan: providerPlanId,
+                  plan_type: planType,
+                  required_cost: buyPrice,
+                  provider_balance: providerBalance,
+                },
+                responseStatus: 503,
+                response: { alert: 'LOW_BALANCE', message: alertMsg },
+                durationMs: 0,
+                ok: false,
+                error: alertMsg,
+              },
+              suToken
+            );
+            if (await canFallbackToMaskawa()) {
+              prePrimarySkipReason = alertMsg;
+            } else {
+              res.status(503).json({
+                success: false,
+                code: 'PROVIDER_LOW_BALANCE',
+                refunded: false,
+                newBalance: preDebitBalance,
+                message: 'Service temporarily unavailable, try another plan',
+              });
+              return;
+            }
+          }
         }
       }
 
@@ -6216,7 +6290,7 @@ export function registerPlusOneDataRoutes(app: Express, deps: PlusOneDataRouteDe
         return;
       }
 
-      // STEP 3: CALL PLUSONEDATA LIVE API
+      // STEP 3: CALL PLUSONEDATA WITH AUTOMATIC MASKAWA FAILOVER (when bridge registered)
       const planNumeric = /^\d+$/.test(providerPlanId) ? Number(providerPlanId) : providerPlanId;
       const buyPayload = {
         network: providerNetworkId,
@@ -6225,6 +6299,260 @@ export function registerPlusOneDataRoutes(app: Express, deps: PlusOneDataRouteDe
         Ported_number: true,
         ident: reference,
       };
+
+      if (activeFailoverBridge) {
+        let lastPlusOneProviderTxId: string | undefined;
+        const callPrimaryPlusOne = async (): Promise<ProviderCallOutcome> => {
+          if (prePrimarySkipReason) {
+            return {
+              state: 'failed',
+              httpStatus: 503,
+              message: prePrimarySkipReason,
+              lowBalance: isProviderLowBalanceError(prePrimarySkipReason),
+            };
+          }
+          const pRes = await callPlusOneApi({
+            action: 'buy_data',
+            method: 'POST',
+            path: '/api/data/',
+            reference,
+            body: buyPayload,
+            suToken,
+            allowSchemeRetry: false,
+            logMeta: {
+              userId: authUser.id,
+              userName: authUser.name || authUser.phone || authUser.email,
+              phoneRaw,
+              phoneSent: phone,
+              planName: `${network} ${planSize}`,
+              planIdSent: livePlan.pbRecordId || livePlan.id,
+              variationIdSent: providerPlanId,
+              networkSent: `${network} (${providerNetworkId})`,
+              dataTypeSent: planType,
+              amountSent: sellingPrice,
+              providerCost: buyPrice,
+            },
+          });
+          if (pRes.status === null) {
+            return {
+              state: 'timeout',
+              httpStatus: null,
+              message: pRes.error || 'No response from primary provider - Timeout after 30s',
+            };
+          }
+          const out = interpretPlusOnePurchaseOutcome(pRes.status, pRes.data);
+          lastPlusOneProviderTxId = out.providerTxId || undefined;
+          referenceMetaCache.set(reference, {
+            providerTxId: out.providerTxId || undefined,
+            userId: authUser.id,
+          });
+          if (out.state === 'success') {
+            recordPlanHealthOutcome({
+              pbRecordId: livePlan.pbRecordId || livePlan.id,
+              providerPlanId,
+              ok: true,
+              pbHeaders,
+              suToken,
+            });
+          } else if (out.state === 'failed') {
+            const cleanR = String(out.message || pRes.error || 'Rejected').trim();
+            recordPlanHealthOutcome({
+              pbRecordId: livePlan.pbRecordId || livePlan.id,
+              providerPlanId,
+              ok: false,
+              errorMessage: cleanR,
+              pbHeaders,
+              suToken,
+            });
+          }
+          return {
+            state: out.state,
+            httpStatus: pRes.status,
+            providerTxId: out.providerTxId || undefined,
+            providerRef: out.providerRef || reference,
+            message: out.message || pRes.error || 'Rejected',
+            invalidPhone: isInvalidPhoneError(out.message),
+            lowBalance: isProviderLowBalanceError(out.message),
+            outOfStock: isOutOfStockError(out.message),
+          };
+        };
+
+        const checkPlusOneStatus = async (): Promise<ProviderCallOutcome> => {
+          const lookupPath =
+            lastPlusOneProviderTxId && /^\d+$/.test(lastPlusOneProviderTxId)
+              ? `/api/data/${encodeURIComponent(lastPlusOneProviderTxId)}/`
+              : '/api/data/';
+          const stRes = await callPlusOneApi({
+            action: 'check_status',
+            method: 'GET',
+            path: lookupPath,
+            reference,
+            suToken,
+            allowSchemeRetry: true,
+          });
+          if (stRes.ok && stRes.data) {
+            let targetObj = stRes.data;
+            if (Array.isArray(stRes.data) || Array.isArray(stRes.data?.results)) {
+              const rows: any[] = Array.isArray(stRes.data) ? stRes.data : stRes.data.results;
+              targetObj = rows.find(
+                (r) => String(r?.ident || '').trim().toUpperCase() === reference.toUpperCase()
+              );
+              if (!targetObj) {
+                return {
+                  state: 'failed',
+                  httpStatus: 404,
+                  message: 'Primary reference not found after timeout (safe to fallback).',
+                };
+              }
+            }
+            const out = interpretPlusOnePurchaseOutcome(200, targetObj);
+            return {
+              state: out.state,
+              httpStatus: 200,
+              providerTxId: out.providerTxId || lastPlusOneProviderTxId,
+              providerRef: out.providerRef || reference,
+              message: out.message || 'Status checked',
+            };
+          }
+          return {
+            state: 'failed',
+            httpStatus: stRes.status,
+            message: stRes.error || 'Primary status check inconclusive after timeout.',
+          };
+        };
+
+        const fo = await activeFailoverBridge.runFailoverPurchase({
+          suToken,
+          reference,
+          phone,
+          isPhoneValid: phoneFormatted.valid,
+          customerPlan: customerPlanForFailover,
+          callPrimaryPlusOne,
+          checkPlusOneStatus,
+        });
+
+        const txMeta = {
+          receipt_type: 'vtu',
+          provider_used: fo.providerUsed,
+          fallback_attempted: fo.fallbackAttempted ? 'yes' : 'no',
+          primary_failure_reason: fo.primaryFailureReason || '',
+          secondary_failure_reason: fo.secondaryFailureReason || '',
+          fallback_blocked_reason: fo.fallbackBlockedReason || '',
+          maskawa_tx_id: fo.providerUsed === 'maskawa' ? fo.providerTxId || '' : '',
+          network,
+          phone,
+          plan_size: planSize,
+          plan_type: planType,
+          validity: planValidity || '',
+          wallet_balance_before: preDebitBalance,
+          wallet_balance_after: fo.refunded ? preDebitBalance : postDebitBalance,
+          status_message: fo.customerMessage,
+          refunded: fo.refunded,
+        };
+
+        if (fo.finalState === 'success') {
+          if (txId) {
+            await fetch(`${pbBase}/api/collections/transactions/records/${encodeURIComponent(txId)}`, {
+              method: 'PATCH',
+              headers: pbHeaders,
+              body: JSON.stringify({
+                status: 'completed',
+                type: 'data',
+                receipt_type: 'vtu',
+                provider_used: fo.providerUsed,
+                provider_cost: fo.providerCost,
+                profit: fo.profit,
+                fallback_attempted: fo.fallbackAttempted,
+                primary_failure_reason: fo.primaryFailureReason || '',
+                details: `${network} ${planSize} (${planValidity}) to ${phone} | Ref: ${reference}`,
+                metadata: txMeta,
+              }),
+            }).catch(() => undefined);
+          }
+          res.status(200).json({
+            success: true,
+            status: 'success',
+            reference,
+            transactionId: txId,
+            network,
+            planSize,
+            planType,
+            validity: planValidity,
+            phone,
+            amount: sellingPrice,
+            previousBalance: preDebitBalance,
+            newBalance: postDebitBalance,
+            message: 'Successful', // Customer NEVER sees provider name
+          });
+          return;
+        }
+
+        if (fo.finalState === 'pending') {
+          if (txId) {
+            await fetch(`${pbBase}/api/collections/transactions/records/${encodeURIComponent(txId)}`, {
+              method: 'PATCH',
+              headers: pbHeaders,
+              body: JSON.stringify({
+                status: 'pending',
+                type: 'data',
+                receipt_type: 'vtu',
+                provider_used: fo.providerUsed,
+                provider_cost: fo.providerCost,
+                profit: fo.profit,
+                fallback_attempted: fo.fallbackAttempted,
+                primary_failure_reason: fo.primaryFailureReason || '',
+                details: `${network} ${planSize} (${planValidity}) to ${phone} | Ref: ${reference} [PROCESSING]`,
+                metadata: txMeta,
+              }),
+            }).catch(() => undefined);
+          }
+          res.status(202).json({
+            success: true,
+            status: 'pending',
+            reference,
+            transactionId: txId,
+            network,
+            planSize,
+            planType,
+            validity: planValidity,
+            phone,
+            amount: sellingPrice,
+            previousBalance: preDebitBalance,
+            newBalance: postDebitBalance,
+            message: fo.customerMessage,
+          });
+          return;
+        }
+
+        // Failed -> Refund customer wallet automatically
+        if (txId) {
+          await fetch(`${pbBase}/api/collections/transactions/records/${encodeURIComponent(txId)}`, {
+            method: 'PATCH',
+            headers: pbHeaders,
+            body: JSON.stringify({
+              status: 'failed',
+              provider_used: fo.providerUsed,
+              provider_cost: 0,
+              profit: 0,
+              fallback_attempted: fo.fallbackAttempted,
+              primary_failure_reason: fo.primaryFailureReason || '',
+              details: `${network} ${planSize} (${planValidity}) to ${phone} | Ref: ${reference} | FAILED & REFUNDED: ${fo.adminLogNote.slice(0, 260)}`,
+              metadata: txMeta,
+            }),
+          }).catch(() => undefined);
+        }
+        const restoredBalance = await refundAndMarkFailed(fo.adminLogNote);
+        res.status(502).json({
+          success: false,
+          refunded: true,
+          status: 'failed',
+          reference,
+          transactionId: txId,
+          newBalance: restoredBalance,
+          message: fo.customerMessage, // Customer NEVER sees provider name
+        });
+        return;
+      }
 
       const providerRes = await callPlusOneApi({
         action: 'buy_data',
