@@ -25,7 +25,7 @@ import {
   fetchServerDataPlans,
   generateDataPurchaseReference,
   fetchVtuServicesStatus,
-} from '../../lib/plusOneData';
+} from '../../lib/inlomax';
 
 const BUY_DATA_CACHE_KEY = 'naznet_cached_buy_data_plans_v1';
 
@@ -322,7 +322,7 @@ export const BuyDataScreen: React.FC = () => {
       : user.walletBalance <= 0 || user.walletBalance < p1ActivePlan.sellingPrice;
 
   // ========== PURCHASE HANDLER (AUTOMATIC BACKEND FAILOVER) ==========
-  const handleBuyViaPlusOne = () => {
+  const handleBuyViaInlomax = () => {
     setP1ErrorMsg(null);
     setP1RefundNotice(null);
     if (!p1ActivePlan) {
@@ -397,7 +397,7 @@ export const BuyDataScreen: React.FC = () => {
       // Automatic backend failover already ran on the server; never expose provider names to customers.
       const rawDetail = String(result.message || 'Purchase failed. Please try again.');
       const cleanDetail = rawDetail
-        .replace(/plusonedata|plusone|maskawasub|maskawa/gi, 'service')
+        .replace(/inlomax|plusonedata|plusone|maskawasub|maskawa/gi, 'service')
         .trim();
       if (result.refunded) {
         setP1RefundNotice(
@@ -586,7 +586,7 @@ export const BuyDataScreen: React.FC = () => {
             </div>
 
             <div className="p-4 space-y-3.5">
-              {/* PlusOneData Data Type Tabs */}
+              {/* Data Type Tabs */}
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1.5">
                   Select Data Type
@@ -612,7 +612,7 @@ export const BuyDataScreen: React.FC = () => {
                 </div>
               </div>
 
-              {/* PlusOneData Validity */}
+              {/* Validity */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-[11px] font-bold text-slate-700">Validity</label>
@@ -641,7 +641,7 @@ export const BuyDataScreen: React.FC = () => {
                 </div>
               </div>
 
-              {/* PlusOneData Plan Cards */}
+              {/* Plan Cards */}
               {p1FilteredPlans.length === 0 ? (
                 <div className="bg-slate-50 border border-slate-200 rounded-2xl p-5 text-center text-[11px] text-slate-500">
                   No active {selectedNetwork} {p1DataType} plans found.
@@ -766,7 +766,7 @@ export const BuyDataScreen: React.FC = () => {
               {/* Widget 1 Buy Now Button */}
               <button
                 type="button"
-                onClick={handleBuyViaPlusOne}
+                onClick={handleBuyViaInlomax}
                 disabled={
                   p1Processing ||
                   !p1ActivePlan ||

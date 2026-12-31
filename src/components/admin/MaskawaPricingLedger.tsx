@@ -68,9 +68,9 @@ export const MaskawaPricingLedger: React.FC<MaskawaPricingLedgerProps> = ({
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
 
   const [config, setConfig] = useState<MaskawaFailoverConfig>({
-    plusonedataEnabled: true,
+    inlomaxEnabled: true,
     maskawaEnabled: true,
-    priority: 'plusonedata_first',
+    priority: 'inlomax_first',
     maskawaTestMode: false,
     maskawaTestScenario: 'success',
     updatedAt: '',
@@ -146,7 +146,7 @@ export const MaskawaPricingLedger: React.FC<MaskawaPricingLedgerProps> = ({
     patch: Partial<
       Pick<
         MaskawaFailoverConfig,
-        'plusonedataEnabled' | 'maskawaEnabled' | 'priority' | 'maskawaTestMode' | 'maskawaTestScenario'
+        'inlomaxEnabled' | 'maskawaEnabled' | 'priority' | 'maskawaTestMode' | 'maskawaTestScenario'
       >
     >
   ) => {
@@ -496,14 +496,14 @@ export const MaskawaPricingLedger: React.FC<MaskawaPricingLedgerProps> = ({
               <button
                 type="button"
                 disabled={savingConfig || !canEdit}
-                onClick={() => handleUpdateConfig({ priority: 'plusonedata_first' })}
+                onClick={() => handleUpdateConfig({ priority: 'inlomax_first' })}
                 className={`px-2 py-1.5 rounded-lg text-[10px] font-black border cursor-pointer ${
-                  config.priority === 'plusonedata_first'
+                  config.priority === 'inlomax_first'
                     ? 'bg-purple-600/30 text-purple-200 border-purple-500/60'
                     : 'bg-slate-900 text-slate-400 border-slate-800'
                 }`}
               >
-                PlusOne → Maskawa
+                Inlomax → Maskawa
               </button>
               <button
                 type="button"
@@ -515,32 +515,32 @@ export const MaskawaPricingLedger: React.FC<MaskawaPricingLedgerProps> = ({
                     : 'bg-slate-900 text-slate-400 border-slate-800'
                 }`}
               >
-                Maskawa → PlusOne
+                Maskawa → Inlomax
               </button>
             </div>
           </div>
 
-          {/* PlusOneData Toggle */}
+          {/* Inlomax Toggle */}
           <div className="p-3 rounded-2xl bg-slate-950/60 border border-slate-800 flex items-center justify-between gap-2">
             <div>
-              <div className="text-[10px] font-black uppercase text-slate-400">PlusOneData</div>
+              <div className="text-[10px] font-black uppercase text-slate-400">Inlomax</div>
               <div className="text-xs font-bold text-white">
-                {config.plusonedataEnabled ? 'Enabled' : 'Disabled'}
+                {config.inlomaxEnabled ? 'Enabled' : 'Disabled'}
               </div>
             </div>
             <button
               type="button"
               disabled={savingConfig || !canEdit}
               onClick={() =>
-                handleUpdateConfig({ plusonedataEnabled: !config.plusonedataEnabled })
+                handleUpdateConfig({ inlomaxEnabled: !config.inlomaxEnabled })
               }
               className={`px-3 py-1.5 rounded-xl text-[10px] font-black border cursor-pointer ${
-                config.plusonedataEnabled
+                config.inlomaxEnabled
                   ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                   : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
               }`}
             >
-              {config.plusonedataEnabled ? 'ON' : 'OFF'}
+              {config.inlomaxEnabled ? 'ON' : 'OFF'}
             </button>
           </div>
 
@@ -854,7 +854,7 @@ export const MaskawaPricingLedger: React.FC<MaskawaPricingLedgerProps> = ({
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-800 text-[10px] uppercase text-slate-400">
-                  <th className="py-2.5 px-2">Customer Plan (PlusOne)</th>
+                  <th className="py-2.5 px-2">Customer Plan (Inlomax)</th>
                   <th className="py-2.5 px-2 text-right">Sell / P1 Cost</th>
                   <th className="py-2.5 px-2">Confirmed Fallback</th>
                   <th className="py-2.5 px-2">Select Exact Maskawa Match</th>

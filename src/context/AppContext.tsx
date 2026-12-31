@@ -70,7 +70,7 @@ import {
   executeServerBuyExamPin,
   generateVtuReference,
   VtuPurchaseApiResult,
-} from '../lib/plusOneData';
+} from '../lib/inlomax';
 import { sendOTP as sendEmailJsOtp, sendRealOTP } from '../lib/emailjs';
 import {
   generateCode,
@@ -4120,7 +4120,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // BUY DATA (Server-authoritative PlusOneData VTU API with debit-first & immediate auto-refund)
+  // BUY DATA (Server-authoritative Inlomax VTU API with debit-first & immediate auto-refund)
   const purchaseData = async (
     network: NetworkType,
     plan: DataPlan,
@@ -4221,12 +4221,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       previousBalance: apiRes.previousBalance,
       newBalance: authoritativeBalance,
       receiptType: 'vtu',
-      provider: 'PlusOneData',
-      providerUsed: 'plusonedata',
+      provider: 'Inlomax',
+      providerUsed: 'inlomax',
       metadata: {
         receipt_type: 'vtu',
-        provider: 'PlusOneData',
-        provider_used: 'plusonedata',
+        provider: 'Inlomax',
+        provider_used: 'inlomax',
         network,
         phone: cleanPhone,
         plan_size: plan.size,
@@ -4235,7 +4235,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       },
     };
     (realTx as any).method =
-      apiRes.provider === 'manual' ? 'Naznet Wallet (Manual)' : 'Naznet Wallet • PlusOneData';
+      apiRes.provider === 'manual' ? 'Naznet Wallet (Manual)' : 'Naznet Wallet • Inlomax';
     (realTx as any).newBalance = authoritativeBalance;
 
     setLastTransaction(realTx);
@@ -4311,7 +4311,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     phone?: string;
     network?: NetworkType;
     token?: string;
-    pins?: Array<{ pin: string; serial: string }>;
+    pins?: Array<{ pin: string; serial?: string; serialNo?: string }>;
     customerName?: string;
     units?: string;
     navigateOnSuccess?: boolean;
@@ -4369,14 +4369,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       newBalance: authoritativeBalance,
       metadata: {
         isTestMode: false,
-        provider: 'plusonedata',
+        provider: 'inlomax',
         pins: apiRes.pins || params.pins,
         units: apiRes.units || params.units,
         customerName: apiRes.customerName || params.customerName,
       },
     };
     (realTx as any).isTestMode = false;
-    (realTx as any).method = 'Naznet Wallet • PlusOneData';
+    (realTx as any).method = 'Naznet Wallet • Inlomax';
     (realTx as any).newBalance = authoritativeBalance;
     if (apiRes.pins || params.pins) {
       (realTx as any).pins = apiRes.pins || params.pins;
@@ -4497,7 +4497,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // BUY AIRTIME (LIVE PLUSONEDATA)
+  // BUY AIRTIME (LIVE INLOMAX)
   const purchaseAirtime = async (
     network: NetworkType,
     phone: string,
@@ -4567,7 +4567,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return apiRes;
   };
 
-  // BUY ELECTRICITY (LIVE PLUSONEDATA)
+  // BUY ELECTRICITY (LIVE INLOMAX)
   const purchaseElectricity = async (
     provider: string,
     meterType: 'prepaid' | 'postpaid' | 'Prepaid' | 'Postpaid',
@@ -4627,7 +4627,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return apiRes;
   };
 
-  // BUY CABLE TV (LIVE PLUSONEDATA)
+  // BUY CABLE TV (LIVE INLOMAX)
   const purchaseCableTv = async (params: {
     provider: string;
     planId: string;
@@ -4692,7 +4692,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return false;
   };
 
-  // BUY EXAM PIN (LIVE PLUSONEDATA)
+  // BUY EXAM PIN (LIVE INLOMAX)
   const purchaseExamPin = async (
     examType: string,
     quantity: number,

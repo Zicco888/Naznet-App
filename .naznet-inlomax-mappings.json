@@ -1,0 +1,1703 @@
+{
+  "fiw43fakc5xi1wc": {
+    "inlomaxServiceId": "601",
+    "providerPlanId": "601",
+    "providerCost": 520,
+    "sellingPrice": 570,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "0fs5gquqybdfkrl": {
+    "inlomaxServiceId": "288",
+    "providerPlanId": "288",
+    "providerCost": 25,
+    "sellingPrice": 70,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "5imz8wo2wy7te0t": {
+    "inlomaxServiceId": "240",
+    "providerPlanId": "240",
+    "providerCost": 435,
+    "sellingPrice": 480,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "e24dz3jafw3grv3": {
+    "inlomaxServiceId": "97",
+    "providerPlanId": "97",
+    "providerCost": 260,
+    "sellingPrice": 300,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "2tqekjm7i28o01y": {
+    "inlomaxServiceId": "289",
+    "providerPlanId": "289",
+    "providerCost": 25,
+    "sellingPrice": 70,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "63mivhq0r6n7a91": {
+    "inlomaxServiceId": "229",
+    "providerPlanId": "229",
+    "providerCost": 488,
+    "sellingPrice": 530,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "3zw8csufsls2unn": {
+    "inlomaxServiceId": "202",
+    "providerPlanId": "202",
+    "providerCost": 488,
+    "sellingPrice": 530,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "oz7nywqzhltvuyi": {
+    "inlomaxServiceId": "98",
+    "providerPlanId": "98",
+    "providerCost": 530,
+    "sellingPrice": 580,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "vaa9po4jw9bcf1z": {
+    "inlomaxServiceId": "253",
+    "providerPlanId": "253",
+    "providerCost": 980,
+    "sellingPrice": 1030,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "cv0oxaxdli4o18q": {
+    "inlomaxServiceId": "210",
+    "providerPlanId": "210",
+    "providerCost": 784,
+    "sellingPrice": 840,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "7vn46m3iw67pfzz": {
+    "inlomaxServiceId": "260",
+    "providerPlanId": "260",
+    "providerCost": 730,
+    "sellingPrice": 780,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "l7xg2orf2pxkyr4": {
+    "inlomaxServiceId": "232",
+    "providerPlanId": "232",
+    "providerCost": 441,
+    "sellingPrice": 490,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "jlnydbk8b527f22": {
+    "inlomaxServiceId": "265",
+    "providerPlanId": "265",
+    "providerCost": 800,
+    "sellingPrice": 850,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "odtu9a8s2dhfxsu": {
+    "inlomaxServiceId": "99",
+    "providerPlanId": "99",
+    "providerCost": 900,
+    "sellingPrice": 950,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "zs0kv3m4wns2xz1": {
+    "inlomaxServiceId": "216",
+    "providerPlanId": "216",
+    "providerCost": 1470,
+    "sellingPrice": 1550,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "s8gakw6i09mxd9k": {
+    "inlomaxServiceId": "257",
+    "providerPlanId": "257",
+    "providerCost": 588,
+    "sellingPrice": 640,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "xr7pvia92keg5p4": {
+    "inlomaxServiceId": "217",
+    "providerPlanId": "217",
+    "providerCost": 1960,
+    "sellingPrice": 2040,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "8r52c0tu8rpkesi": {
+    "inlomaxServiceId": "203",
+    "providerPlanId": "203",
+    "providerCost": 738,
+    "sellingPrice": 790,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "aj4gko65j1vqxwt": {
+    "inlomaxServiceId": "231",
+    "providerPlanId": "231",
+    "providerCost": 392,
+    "sellingPrice": 440,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "6lxncuo2z11byqp": {
+    "inlomaxServiceId": "254",
+    "providerPlanId": "254",
+    "providerCost": 1470,
+    "sellingPrice": 1550,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "aijc94rtmqdo0qh": {
+    "inlomaxServiceId": "205",
+    "providerPlanId": "205",
+    "providerCost": 882,
+    "sellingPrice": 940,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "dw3x42ex78gyzrh": {
+    "inlomaxServiceId": "227",
+    "providerPlanId": "227",
+    "providerCost": 2450,
+    "sellingPrice": 2580,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "b3j4vxrco1ot53i": {
+    "inlomaxServiceId": "126",
+    "providerPlanId": "126",
+    "providerCost": 980,
+    "sellingPrice": 1030,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "kfub6e93qq7jaz1": {
+    "inlomaxServiceId": "100",
+    "providerPlanId": "100",
+    "providerCost": 1330,
+    "sellingPrice": 1410,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "t7ndju8fwpvz27f": {
+    "inlomaxServiceId": "621",
+    "providerPlanId": "621",
+    "providerCost": 1170,
+    "sellingPrice": 1250,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "fulxgiaxxhr1yon": {
+    "inlomaxServiceId": "101",
+    "providerPlanId": "101",
+    "providerCost": 2000,
+    "sellingPrice": 2080,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "lj4ryc30tb0rweo": {
+    "inlomaxServiceId": "628",
+    "providerPlanId": "628",
+    "providerCost": 975,
+    "sellingPrice": 1030,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "sz8m1f9ugovi2l2": {
+    "inlomaxServiceId": "620",
+    "providerPlanId": "620",
+    "providerCost": 975,
+    "sellingPrice": 1030,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "j447vfc666aijxy": {
+    "inlomaxServiceId": "262",
+    "providerPlanId": "262",
+    "providerCost": 1170,
+    "sellingPrice": 1250,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "d632lhyet4x1n44": {
+    "inlomaxServiceId": "616",
+    "providerPlanId": "616",
+    "providerCost": 975,
+    "sellingPrice": 1030,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "wsy6wnp2pm3yqta": {
+    "inlomaxServiceId": "617",
+    "providerPlanId": "617",
+    "providerCost": 1170,
+    "sellingPrice": 1250,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "btlqkdr8eqbg1y7": {
+    "inlomaxServiceId": "627",
+    "providerPlanId": "627",
+    "providerCost": 975,
+    "sellingPrice": 1030,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "shzprugf3cs4uwk": {
+    "inlomaxServiceId": "619",
+    "providerPlanId": "619",
+    "providerCost": 1755,
+    "sellingPrice": 1840,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "0i45hmajdfhgldg": {
+    "inlomaxServiceId": "618",
+    "providerPlanId": "618",
+    "providerCost": 1463,
+    "sellingPrice": 1550,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "25ym6tzahm2zg7w": {
+    "inlomaxServiceId": "243",
+    "providerPlanId": "243",
+    "providerCost": 2000,
+    "sellingPrice": 2080,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "73ikximmmhpnspu": {
+    "inlomaxServiceId": "622",
+    "providerPlanId": "622",
+    "providerCost": 1463,
+    "sellingPrice": 1550,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "8qsn5wg6s27rprw": {
+    "inlomaxServiceId": "214",
+    "providerPlanId": "214",
+    "providerCost": 2450,
+    "sellingPrice": 2580,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "vsmo9t2l4yoc6md": {
+    "inlomaxServiceId": "261",
+    "providerPlanId": "261",
+    "providerCost": 1463,
+    "sellingPrice": 1550,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "5yapakc5qeerc19": {
+    "inlomaxServiceId": "623",
+    "providerPlanId": "623",
+    "providerCost": 1755,
+    "sellingPrice": 1840,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "62vcxut96xgzk88": {
+    "inlomaxServiceId": "603",
+    "providerPlanId": "603",
+    "providerCost": 1764,
+    "sellingPrice": 1850,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "9gzzk8hl4sgqw6z": {
+    "inlomaxServiceId": "283",
+    "providerPlanId": "283",
+    "providerCost": 3920,
+    "sellingPrice": 4120,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "sn6n2v5j1ved3kf": {
+    "inlomaxServiceId": "222",
+    "providerPlanId": "222",
+    "providerCost": 5390,
+    "sellingPrice": 5660,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "nxlx2d73uehn7lq": {
+    "inlomaxServiceId": "255",
+    "providerPlanId": "255",
+    "providerCost": 4900,
+    "sellingPrice": 5150,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "6qyh13ybhw4kiwl": {
+    "inlomaxServiceId": "256",
+    "providerPlanId": "256",
+    "providerCost": 3430,
+    "sellingPrice": 3610,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "iwy5p16lbqc8smm": {
+    "inlomaxServiceId": "223",
+    "providerPlanId": "223",
+    "providerCost": 6370,
+    "sellingPrice": 6690,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "6u0s2hcny5h28zw": {
+    "inlomaxServiceId": "280",
+    "providerPlanId": "280",
+    "providerCost": 5880,
+    "sellingPrice": 6180,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "hz86vycno2fvbxi": {
+    "inlomaxServiceId": "279",
+    "providerPlanId": "279",
+    "providerCost": 4410,
+    "sellingPrice": 4640,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "gmedluq5u2byy49": {
+    "inlomaxServiceId": "226",
+    "providerPlanId": "226",
+    "providerCost": 4410,
+    "sellingPrice": 4640,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "l8pwk645cm99ifd": {
+    "inlomaxServiceId": "625",
+    "providerPlanId": "625",
+    "providerCost": 5000,
+    "sellingPrice": 5250,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "gwnkzp8nazaapuy": {
+    "inlomaxServiceId": "264",
+    "providerPlanId": "264",
+    "providerCost": 9750,
+    "sellingPrice": 10240,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "j3oaurui3l4m18r": {
+    "inlomaxServiceId": "228",
+    "providerPlanId": "228",
+    "providerCost": 10780,
+    "sellingPrice": 11320,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "58k3rvl8a1266sh": {
+    "inlomaxServiceId": "278",
+    "providerPlanId": "278",
+    "providerCost": 17640,
+    "sellingPrice": 18530,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "kvitr10xkw3816r": {
+    "inlomaxServiceId": "282",
+    "providerPlanId": "282",
+    "providerCost": 9800,
+    "sellingPrice": 10290,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "xzloibypbk0styh": {
+    "inlomaxServiceId": "281",
+    "providerPlanId": "281",
+    "providerCost": 7840,
+    "sellingPrice": 8240,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "03bx1dxredd5zfh": {
+    "inlomaxServiceId": "235",
+    "providerPlanId": "235",
+    "providerCost": 24500,
+    "sellingPrice": 25730,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "2ns064kqwsnzf5a": {
+    "inlomaxServiceId": "236",
+    "providerPlanId": "236",
+    "providerCost": 34300,
+    "sellingPrice": 36020,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "zlks2fcairqv8f4": {
+    "inlomaxServiceId": "238",
+    "providerPlanId": "238",
+    "providerCost": 49000,
+    "sellingPrice": 51450,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "el8itywj8zgeq99": {
+    "inlomaxServiceId": "237",
+    "providerPlanId": "237",
+    "providerCost": 39000,
+    "sellingPrice": 40950,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "1arwpttxri43ly0": {
+    "inlomaxServiceId": "626",
+    "providerPlanId": "626",
+    "providerCost": 20000,
+    "sellingPrice": 21000,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "ickmlls92zl4ygo": {
+    "inlomaxServiceId": "239",
+    "providerPlanId": "239",
+    "providerCost": 123000,
+    "sellingPrice": 129150,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "bq29yj3ggwhp4yu": {
+    "inlomaxServiceId": "334",
+    "providerPlanId": "334",
+    "providerCost": 98,
+    "sellingPrice": 140,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "w14ox5sojutk9gs": {
+    "inlomaxServiceId": "296",
+    "providerPlanId": "296",
+    "providerCost": 247,
+    "sellingPrice": 290,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "mgibtw3rclut3dt": {
+    "inlomaxServiceId": "342",
+    "providerPlanId": "342",
+    "providerCost": 74,
+    "sellingPrice": 120,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "4pib6xyfhru15tq": {
+    "inlomaxServiceId": "25",
+    "providerPlanId": "25",
+    "providerCost": 185,
+    "sellingPrice": 230,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "a933acmo3sfndwo": {
+    "inlomaxServiceId": "309",
+    "providerPlanId": "309",
+    "providerCost": 490,
+    "sellingPrice": 530,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "95hl9t6z2hivto5": {
+    "inlomaxServiceId": "104",
+    "providerPlanId": "104",
+    "providerCost": 65,
+    "sellingPrice": 110,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "tnepwxd5ehq85a0": {
+    "inlomaxServiceId": "313",
+    "providerPlanId": "313",
+    "providerCost": 98,
+    "sellingPrice": 140,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "5qi56k2etxfmwv3": {
+    "inlomaxServiceId": "105",
+    "providerPlanId": "105",
+    "providerCost": 121,
+    "sellingPrice": 170,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "cdjtfts8882bxmo": {
+    "inlomaxServiceId": "337",
+    "providerPlanId": "337",
+    "providerCost": 294,
+    "sellingPrice": 340,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "h7ddx4o7qynld15": {
+    "inlomaxServiceId": "370",
+    "providerPlanId": "370",
+    "providerCost": 125,
+    "sellingPrice": 170,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "6cx5peu0uoj3d2d": {
+    "inlomaxServiceId": "335",
+    "providerPlanId": "335",
+    "providerCost": 196,
+    "sellingPrice": 240,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "0w3du25lxb1euwb": {
+    "inlomaxServiceId": "331",
+    "providerPlanId": "331",
+    "providerCost": 784,
+    "sellingPrice": 840,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "kjjn1o6nqctv6nj": {
+    "inlomaxServiceId": "26",
+    "providerPlanId": "26",
+    "providerCost": 370,
+    "sellingPrice": 410,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "zsx048wmkswf5wu": {
+    "inlomaxServiceId": "111",
+    "providerPlanId": "111",
+    "providerCost": 224,
+    "sellingPrice": 270,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "7863du9su2pgkwl": {
+    "inlomaxServiceId": "332",
+    "providerPlanId": "332",
+    "providerCost": 980,
+    "sellingPrice": 1030,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "plevvko7nmyjkoe": {
+    "inlomaxServiceId": "352",
+    "providerPlanId": "352",
+    "providerCost": 500,
+    "sellingPrice": 540,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "1duel0if7wspg6z": {
+    "inlomaxServiceId": "314",
+    "providerPlanId": "314",
+    "providerCost": 294,
+    "sellingPrice": 340,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "z0m7jfdccu3b2cl": {
+    "inlomaxServiceId": "340",
+    "providerPlanId": "340",
+    "providerCost": 588,
+    "sellingPrice": 640,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "aqfk0l6klr4v8ca": {
+    "inlomaxServiceId": "308",
+    "providerPlanId": "308",
+    "providerCost": 490,
+    "sellingPrice": 530,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "gb7eww6oiris28f": {
+    "inlomaxServiceId": "300",
+    "providerPlanId": "300",
+    "providerCost": 1470,
+    "sellingPrice": 1550,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "5x52lfmdm0h5q4t": {
+    "inlomaxServiceId": "339",
+    "providerPlanId": "339",
+    "providerCost": 735,
+    "sellingPrice": 790,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "lqkkk1ynwnfejvc": {
+    "inlomaxServiceId": "341",
+    "providerPlanId": "341",
+    "providerCost": 980,
+    "sellingPrice": 1030,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "j0cu4sz4lgbqfe4": {
+    "inlomaxServiceId": "301",
+    "providerPlanId": "301",
+    "providerCost": 1960,
+    "sellingPrice": 2040,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "2immmnvure760l2": {
+    "inlomaxServiceId": "359",
+    "providerPlanId": "359",
+    "providerCost": 1470,
+    "sellingPrice": 1550,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "syc3z6rm87e6b6l": {
+    "inlomaxServiceId": "27",
+    "providerPlanId": "27",
+    "providerCost": 740,
+    "sellingPrice": 790,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "7gfrtm3xc7zwurk": {
+    "inlomaxServiceId": "310",
+    "providerPlanId": "310",
+    "providerCost": 1470,
+    "sellingPrice": 1550,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "wio6uk17san1uf1": {
+    "inlomaxServiceId": "367",
+    "providerPlanId": "367",
+    "providerCost": 1110,
+    "sellingPrice": 1190,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "luslah7kybsglir": {
+    "inlomaxServiceId": "302",
+    "providerPlanId": "302",
+    "providerCost": 2450,
+    "sellingPrice": 2580,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "77qrriwdt3r4583": {
+    "inlomaxServiceId": "303",
+    "providerPlanId": "303",
+    "providerCost": 2940,
+    "sellingPrice": 3090,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "ewf46lc8jeaxuzp": {
+    "inlomaxServiceId": "29",
+    "providerPlanId": "29",
+    "providerCost": 3700,
+    "sellingPrice": 3890,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "31vribh0yuqtjsn": {
+    "inlomaxServiceId": "109",
+    "providerPlanId": "109",
+    "providerCost": 3040,
+    "sellingPrice": 3200,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "xkgaya8t5125dea": {
+    "inlomaxServiceId": "304",
+    "providerPlanId": "304",
+    "providerCost": 3920,
+    "sellingPrice": 4120,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "pfn343uns1au87r": {
+    "inlomaxServiceId": "28",
+    "providerPlanId": "28",
+    "providerCost": 1850,
+    "sellingPrice": 1930,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "ds9zngdpsk4gbzg": {
+    "inlomaxServiceId": "329",
+    "providerPlanId": "329",
+    "providerCost": 2450,
+    "sellingPrice": 2580,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "p629l399bg16eva": {
+    "inlomaxServiceId": "305",
+    "providerPlanId": "305",
+    "providerCost": 4900,
+    "sellingPrice": 5150,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "fdbvykmazhyp2pa": {
+    "inlomaxServiceId": "307",
+    "providerPlanId": "307",
+    "providerCost": 7840,
+    "sellingPrice": 8240,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "tuh2rtyrrldz87c": {
+    "inlomaxServiceId": "306",
+    "providerPlanId": "306",
+    "providerCost": 5880,
+    "sellingPrice": 6180,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "oaakpmuvokafbyj": {
+    "inlomaxServiceId": "321",
+    "providerPlanId": "321",
+    "providerCost": 9800,
+    "sellingPrice": 10290,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "e351ck8d29jx18o": {
+    "inlomaxServiceId": "333",
+    "providerPlanId": "333",
+    "providerCost": 4900,
+    "sellingPrice": 5150,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "ct7x4kh6sy9zpr2": {
+    "inlomaxServiceId": "369",
+    "providerPlanId": "369",
+    "providerCost": 7400,
+    "sellingPrice": 7770,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "j33q8cy75hvr3ue": {
+    "inlomaxServiceId": "368",
+    "providerPlanId": "368",
+    "providerCost": 5550,
+    "sellingPrice": 5830,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "clveegul7glg47m": {
+    "inlomaxServiceId": "324",
+    "providerPlanId": "324",
+    "providerCost": 39200,
+    "sellingPrice": 41160,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "2i4htjgnxpeensg": {
+    "inlomaxServiceId": "323",
+    "providerPlanId": "323",
+    "providerCost": 19600,
+    "sellingPrice": 20580,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "u1cm1fjnj8t1gjp": {
+    "inlomaxServiceId": "325",
+    "providerPlanId": "325",
+    "providerCost": 49000,
+    "sellingPrice": 51450,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "besoifq7is789iu": {
+    "inlomaxServiceId": "327",
+    "providerPlanId": "327",
+    "providerCost": 98000,
+    "sellingPrice": 102900,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "omez1x0l8bte0wt": {
+    "inlomaxServiceId": "326",
+    "providerPlanId": "326",
+    "providerCost": 58800,
+    "sellingPrice": 61740,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "0zinq5aye967gl6": {
+    "inlomaxServiceId": "322",
+    "providerPlanId": "322",
+    "providerCost": 14700,
+    "sellingPrice": 15440,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "ou3eb31hx250p24": {
+    "inlomaxServiceId": "433",
+    "providerPlanId": "433",
+    "providerCost": 49,
+    "sellingPrice": 90,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "175p4jzbkre5bdp": {
+    "inlomaxServiceId": "427",
+    "providerPlanId": "427",
+    "providerCost": 193,
+    "sellingPrice": 240,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "0prtijsdd7hkbx7": {
+    "inlomaxServiceId": "426",
+    "providerPlanId": "426",
+    "providerCost": 97,
+    "sellingPrice": 140,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "5hgbglsroqfpkov": {
+    "inlomaxServiceId": "425",
+    "providerPlanId": "425",
+    "providerCost": 50,
+    "sellingPrice": 90,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "chg76dte2hgsvwj": {
+    "inlomaxServiceId": "416",
+    "providerPlanId": "416",
+    "providerCost": 97,
+    "sellingPrice": 140,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "pn58m6mvnpjkxd7": {
+    "inlomaxServiceId": "408",
+    "providerPlanId": "408",
+    "providerCost": 194,
+    "sellingPrice": 240,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "zm5896szox4hqxa": {
+    "inlomaxServiceId": "113",
+    "providerPlanId": "113",
+    "providerCost": 200,
+    "sellingPrice": 240,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "p0sld746zwvx2wg": {
+    "inlomaxServiceId": "450",
+    "providerPlanId": "450",
+    "providerCost": 336,
+    "sellingPrice": 380,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "e6ychn4m58n2c3d": {
+    "inlomaxServiceId": "434",
+    "providerPlanId": "434",
+    "providerCost": 97,
+    "sellingPrice": 140,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "nsqfig1axcep16p": {
+    "inlomaxServiceId": "35",
+    "providerPlanId": "35",
+    "providerCost": 205,
+    "sellingPrice": 250,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "cmr7168t2baszoe": {
+    "inlomaxServiceId": "417",
+    "providerPlanId": "417",
+    "providerCost": 290,
+    "sellingPrice": 330,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "ti5kqisskp2p41v": {
+    "inlomaxServiceId": "409",
+    "providerPlanId": "409",
+    "providerCost": 340,
+    "sellingPrice": 380,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "m8pjd5a00rd8tgb": {
+    "inlomaxServiceId": "447",
+    "providerPlanId": "447",
+    "providerCost": 720,
+    "sellingPrice": 770,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "dj508p5bjczt49c": {
+    "inlomaxServiceId": "412",
+    "providerPlanId": "412",
+    "providerCost": 360,
+    "sellingPrice": 400,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "v796h3ayc1zxiwu": {
+    "inlomaxServiceId": "114",
+    "providerPlanId": "114",
+    "providerCost": 290,
+    "sellingPrice": 330,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "w0ug8zw1vcp3unn": {
+    "inlomaxServiceId": "435",
+    "providerPlanId": "435",
+    "providerCost": 290,
+    "sellingPrice": 330,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "ngwo22ndomtujb4": {
+    "inlomaxServiceId": "436",
+    "providerPlanId": "436",
+    "providerCost": 480,
+    "sellingPrice": 520,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "14t2pmvbp5gaxrx": {
+    "inlomaxServiceId": "415",
+    "providerPlanId": "415",
+    "providerCost": 483,
+    "sellingPrice": 530,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "r5393p8kpd5s3m1": {
+    "inlomaxServiceId": "36",
+    "providerPlanId": "36",
+    "providerCost": 410,
+    "sellingPrice": 450,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "ymlnq9e6qwbjpd9": {
+    "inlomaxServiceId": "444",
+    "providerPlanId": "444",
+    "providerCost": 480,
+    "sellingPrice": 520,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "yirubg2w8ghvbno": {
+    "inlomaxServiceId": "37",
+    "providerPlanId": "37",
+    "providerCost": 820,
+    "sellingPrice": 870,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "1ysbhlx0rz24hfj": {
+    "inlomaxServiceId": "410",
+    "providerPlanId": "410",
+    "providerCost": 1020,
+    "sellingPrice": 1100,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "cbbe5m3n529hkaq": {
+    "inlomaxServiceId": "401",
+    "providerPlanId": "401",
+    "providerCost": 960,
+    "sellingPrice": 1010,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "wk6nnhxfrvql8jp": {
+    "inlomaxServiceId": "115",
+    "providerPlanId": "115",
+    "providerCost": 485,
+    "sellingPrice": 530,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "m91b5y9e7jf8ppy": {
+    "inlomaxServiceId": "418",
+    "providerPlanId": "418",
+    "providerCost": 965,
+    "sellingPrice": 1020,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "jau5o5xqpdjijtu": {
+    "inlomaxServiceId": "413",
+    "providerPlanId": "413",
+    "providerCost": 1080,
+    "sellingPrice": 1160,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "l4ilqlhhxpcfnfd": {
+    "inlomaxServiceId": "38",
+    "providerPlanId": "38",
+    "providerCost": 1230,
+    "sellingPrice": 1310,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "hhu8hrdn447zm7y": {
+    "inlomaxServiceId": "451",
+    "providerPlanId": "451",
+    "providerCost": 480,
+    "sellingPrice": 520,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "2fqhnj0o9c264ls": {
+    "inlomaxServiceId": "445",
+    "providerPlanId": "445",
+    "providerCost": 960,
+    "sellingPrice": 1010,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "edg27fu3sxfbiq5": {
+    "inlomaxServiceId": "449",
+    "providerPlanId": "449",
+    "providerCost": 576,
+    "sellingPrice": 630,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "2anfvj3763p1v9z": {
+    "inlomaxServiceId": "411",
+    "providerPlanId": "411",
+    "providerCost": 1700,
+    "sellingPrice": 1780,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "eflpgbkpqrixncn": {
+    "inlomaxServiceId": "414",
+    "providerPlanId": "414",
+    "providerCost": 1800,
+    "sellingPrice": 1880,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "ylb9ucx6xphv547": {
+    "inlomaxServiceId": "452",
+    "providerPlanId": "452",
+    "providerCost": 960,
+    "sellingPrice": 1010,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "3qbs1xmzlvd01x0": {
+    "inlomaxServiceId": "448",
+    "providerPlanId": "448",
+    "providerCost": 1440,
+    "sellingPrice": 1520,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "x66bgwu4fz043fv": {
+    "inlomaxServiceId": "453",
+    "providerPlanId": "453",
+    "providerCost": 1440,
+    "sellingPrice": 1520,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "u71zjgxvd8sm2g3": {
+    "inlomaxServiceId": "39",
+    "providerPlanId": "39",
+    "providerCost": 2050,
+    "sellingPrice": 2160,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "wr3v97ezj3h7fd8": {
+    "inlomaxServiceId": "402",
+    "providerPlanId": "402",
+    "providerCost": 1900,
+    "sellingPrice": 1980,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "taz1watpn0n1biq": {
+    "inlomaxServiceId": "405",
+    "providerPlanId": "405",
+    "providerCost": 3800,
+    "sellingPrice": 3990,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "7kvse5m8ikm2a9j": {
+    "inlomaxServiceId": "446",
+    "providerPlanId": "446",
+    "providerCost": 1920,
+    "sellingPrice": 2000,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "oavlv8zs3bqqc6h": {
+    "inlomaxServiceId": "404",
+    "providerPlanId": "404",
+    "providerCost": 2850,
+    "sellingPrice": 3000,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "v0zy2hkt5cxa9mv": {
+    "inlomaxServiceId": "116",
+    "providerPlanId": "116",
+    "providerCost": 1910,
+    "sellingPrice": 1990,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "0o59qh0jyo9plfs": {
+    "inlomaxServiceId": "403",
+    "providerPlanId": "403",
+    "providerCost": 2400,
+    "sellingPrice": 2520,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "yoks39jnans9gfy": {
+    "inlomaxServiceId": "406",
+    "providerPlanId": "406",
+    "providerCost": 4800,
+    "sellingPrice": 5040,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "6w4bezvkhe4k3tz": {
+    "inlomaxServiceId": "40",
+    "providerPlanId": "40",
+    "providerCost": 4100,
+    "sellingPrice": 4310,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "deg82lnm98k7mga": {
+    "inlomaxServiceId": "701",
+    "providerPlanId": "701",
+    "providerCost": 70,
+    "sellingPrice": 110,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "vopyqggnhapck4n": {
+    "inlomaxServiceId": "700",
+    "providerPlanId": "700",
+    "providerCost": 33,
+    "sellingPrice": 80,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "uwl4jekhfinvf2a": {
+    "inlomaxServiceId": "437",
+    "providerPlanId": "437",
+    "providerCost": 240,
+    "sellingPrice": 280,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "pxljhclxg7y3h4w": {
+    "inlomaxServiceId": "438",
+    "providerPlanId": "438",
+    "providerCost": 576,
+    "sellingPrice": 630,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "18z3kwet26w1vcs": {
+    "inlomaxServiceId": "702",
+    "providerPlanId": "702",
+    "providerCost": 129,
+    "sellingPrice": 170,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "3197f1b83479kja": {
+    "inlomaxServiceId": "703",
+    "providerPlanId": "703",
+    "providerCost": 147,
+    "sellingPrice": 190,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "l16hrlcrwon6vdz": {
+    "inlomaxServiceId": "443",
+    "providerPlanId": "443",
+    "providerCost": 4800,
+    "sellingPrice": 5040,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "ljjkhs7c6v0sq8j": {
+    "inlomaxServiceId": "407",
+    "providerPlanId": "407",
+    "providerCost": 7538,
+    "sellingPrice": 7920,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "q5v0rt0xgag99mt": {
+    "inlomaxServiceId": "69",
+    "providerPlanId": "69",
+    "providerCost": 470,
+    "sellingPrice": 510,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "9bfllhxkwydv0l3": {
+    "inlomaxServiceId": "73",
+    "providerPlanId": "73",
+    "providerCost": 1880,
+    "sellingPrice": 1960,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "aj97huj7prhsjb7": {
+    "inlomaxServiceId": "706",
+    "providerPlanId": "706",
+    "providerCost": 2115,
+    "sellingPrice": 2230,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "dck8i6tkyabstnf": {
+    "inlomaxServiceId": "704",
+    "providerPlanId": "704",
+    "providerCost": 290,
+    "sellingPrice": 330,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "bj8433tn5i847vq": {
+    "inlomaxServiceId": "705",
+    "providerPlanId": "705",
+    "providerCost": 705,
+    "sellingPrice": 760,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "c2y1dhn78zb8npl": {
+    "inlomaxServiceId": "72",
+    "providerPlanId": "72",
+    "providerCost": 1410,
+    "sellingPrice": 1490,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "s4mdhn7etayxiix": {
+    "inlomaxServiceId": "68",
+    "providerPlanId": "68",
+    "providerCost": 235,
+    "sellingPrice": 280,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "ppnnaokelm5og2w": {
+    "inlomaxServiceId": "71",
+    "providerPlanId": "71",
+    "providerCost": 940,
+    "sellingPrice": 990,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "jnpnqzr07wqevdh": {
+    "inlomaxServiceId": "709",
+    "providerPlanId": "709",
+    "providerCost": 9400,
+    "sellingPrice": 9870,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "6fx3rcssdqbgaoo": {
+    "inlomaxServiceId": "707",
+    "providerPlanId": "707",
+    "providerCost": 5170,
+    "sellingPrice": 5430,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "9qla5wusw5qltke": {
+    "inlomaxServiceId": "76",
+    "providerPlanId": "76",
+    "providerCost": 4700,
+    "sellingPrice": 4940,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "aje9vcuyvus6ms0": {
+    "inlomaxServiceId": "75",
+    "providerPlanId": "75",
+    "providerCost": 2350,
+    "sellingPrice": 2470,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "1ythl9zy0q26cwv": {
+    "inlomaxServiceId": "708",
+    "providerPlanId": "708",
+    "providerCost": 7050,
+    "sellingPrice": 7410,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:03.827Z"
+  },
+  "v2dw8oaq4vlk966": {
+    "inlomaxServiceId": "284",
+    "providerPlanId": "284",
+    "providerCost": 29400,
+    "sellingPrice": 30870,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "54b6h8vg6e1f3p2": {
+    "inlomaxServiceId": "285",
+    "providerPlanId": "285",
+    "providerCost": 44100,
+    "sellingPrice": 46310,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "23863g3c82w1h30": {
+    "inlomaxServiceId": "608",
+    "providerPlanId": "608",
+    "providerCost": 29250,
+    "sellingPrice": 30720,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "tzq8pb2xyjbucvc": {
+    "inlomaxServiceId": "609",
+    "providerPlanId": "609",
+    "providerCost": 43875,
+    "sellingPrice": 46070,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "ampw10aozsbwdew": {
+    "inlomaxServiceId": "349",
+    "providerPlanId": "349",
+    "providerCost": 4900,
+    "sellingPrice": 5150,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "n0h3v8vu12x9zcn": {
+    "inlomaxServiceId": "610",
+    "providerPlanId": "610",
+    "providerCost": 8775,
+    "sellingPrice": 9220,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "21yosifqj2cevxk": {
+    "inlomaxServiceId": "350",
+    "providerPlanId": "350",
+    "providerCost": 9800,
+    "sellingPrice": 10290,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "yu55fnarru8p9ib": {
+    "inlomaxServiceId": "611",
+    "providerPlanId": "611",
+    "providerCost": 14138,
+    "sellingPrice": 14850,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "bk5a1lineib51l9": {
+    "inlomaxServiceId": "612",
+    "providerPlanId": "612",
+    "providerCost": 23400,
+    "sellingPrice": 24570,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "8j4amn0sglec1we": {
+    "inlomaxServiceId": "613",
+    "providerPlanId": "613",
+    "providerCost": 36563,
+    "sellingPrice": 38400,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "sod0fdjjq5ztqa4": {
+    "inlomaxServiceId": "614",
+    "providerPlanId": "614",
+    "providerCost": 73125,
+    "sellingPrice": 76790,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "stzs2xmh4hsp4k6": {
+    "inlomaxServiceId": "344",
+    "providerPlanId": "344",
+    "providerCost": 29400,
+    "sellingPrice": 30870,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "ojxo3tegu51qvnc": {
+    "inlomaxServiceId": "346",
+    "providerPlanId": "346",
+    "providerCost": 78400,
+    "sellingPrice": 82320,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "y7onv7vfnholal9": {
+    "inlomaxServiceId": "348",
+    "providerPlanId": "348",
+    "providerCost": 147000,
+    "sellingPrice": 154350,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "4lnqjww9r3z7s32": {
+    "inlomaxServiceId": "345",
+    "providerPlanId": "345",
+    "providerCost": 49000,
+    "sellingPrice": 51450,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "6dlp38j6oeb2apy": {
+    "inlomaxServiceId": "347",
+    "providerPlanId": "347",
+    "providerCost": 132300,
+    "sellingPrice": 138920,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  },
+  "sacskkjat22i9yt": {
+    "inlomaxServiceId": "343",
+    "providerPlanId": "343",
+    "providerCost": 19600,
+    "sellingPrice": 20580,
+    "isActive": true,
+    "inlomaxServiceManualOverride": false,
+    "updatedAt": "2026-12-31T07:37:23.619Z"
+  }
+}

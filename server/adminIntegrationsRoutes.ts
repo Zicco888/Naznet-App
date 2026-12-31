@@ -999,47 +999,57 @@ export function registerAdminIntegrationsRoutes(
         : 'Set MONNIFY_API_KEY, MONNIFY_SECRET_KEY & MONNIFY_CONTRACT_CODE in Secrets for EasyBuy Bank Transfers',
     });
 
-    // 5b. PlusOneData VTU API
-    const plusOneKey = getEnvValue('PLUSONE_API_KEY');
-    const plusOneBaseUrl = getEnvValue('PLUSONE_BASE_URL') || 'https://plusonedata.com';
-    const plusOneConfigured = Boolean(plusOneKey);
+    // 5b. Inlomax VTU API
+    const inlomaxKey = getEnvValue('INLOMAX_API_KEY');
+    const inlomaxEnv = (getEnvValue('INLOMAX_ENVIRONMENT') || 'live').toLowerCase() === 'sandbox' ? 'sandbox' : 'live';
+    const inlomaxBaseUrl = inlomaxEnv === 'sandbox' ? 'https://inlomax.com/sandbox' : 'https://inlomax.com/api';
+    const inlomaxWebhookSecret = getEnvValue('INLOMAX_WEBHOOK_SECRET');
+    const inlomaxConfigured = Boolean(inlomaxKey);
     items.push({
-      id: 'plusonedata',
+      id: 'inlomax',
       section: 'core',
-      name: 'PlusOneData — Live Data VTU Provider',
-      category: 'VTU / Data Provider',
+      name: 'Inlomax — Live VTU Provider',
+      category: 'VTU / Data & Bills Provider',
       icon: 'plug',
-      status: plusOneConfigured ? 'active' : 'needs_attention',
-      statusLabel: plusOneConfigured ? 'Connected' : 'Not Configured',
+      status: inlomaxConfigured ? 'active' : 'needs_attention',
+      statusLabel: inlomaxConfigured ? 'Connected' : 'Configure in Admin',
       descriptionHa:
-        'Kamfanin siyar da Data (MTN, Airtel, Glo, 9mobile) kai tsaye ta API. Ana karanta PLUSONE_API_KEY daga Backend Secrets kawai.',
+        'Kamfanin siyar da Data, Airtime, Cable TV, Electricity da Exam PINs ta API. Ana karanta INLOMAX_API_KEY daga Backend Secrets ko Admin Vault.',
       descriptionEn:
-        'Automated Nigerian data bundle provider (MTN, Airtel, Glo, 9mobile) with atomic debit-first & auto-refund wallet protection. Reads PLUSONE_API_KEY exclusively from backend Secrets.',
-      url: plusOneBaseUrl,
-      dashboardUrl: 'https://plusonedata.com',
-      openLabel: 'Open PlusOneData',
-      provider: 'PlusOneData',
-      mode: plusOneConfigured ? 'Live' : 'Not Configured',
-      usedIn: ['server/plusOneDataRoutes.ts', 'src/components/screens/BuyDataScreen.tsx', 'src/components/admin/PricingManagement.tsx'],
+        'Automated Nigerian VTU provider (Data, Airtime, Cable TV, Electricity, Education PINs) using Authorization: Token auth, HMAC-SHA256 webhook verification, and timeout-safe pending protection.',
+      url: inlomaxBaseUrl,
+      dashboardUrl: 'https://inlomax.com',
+      openLabel: 'Open Inlomax',
+      provider: 'Inlomax',
+      mode: inlomaxConfigured ? (inlomaxEnv === 'sandbox' ? 'Test' : 'Live') : 'Not Configured',
+      usedIn: ['server/inlomaxRoutes.ts', 'src/components/screens/BuyDataScreen.tsx', 'src/components/admin/PricingManagement.tsx'],
       meta: [
-        { label: 'Base URL', value: plusOneBaseUrl },
-        { label: 'Buy Endpoint', value: '/api/data/buy' },
-        { label: 'Status Check', value: '/api/data/status/:reference' },
+        { label: 'Base URL', value: inlomaxBaseUrl },
+        { label: 'Environment', value: inlomaxEnv === 'sandbox' ? 'Sandbox' : 'Live' },
+        { label: 'Webhook URL', value: `${liveOrigin}/api/webhooks/inlomax` },
+        { label: 'Buy Data Endpoint', value: '/api/data/buy' },
       ],
       secrets: [
         {
-          key: 'plusone_api_key',
-          label: 'PlusOneData API Key',
-          maskedValue: plusOneKey ? maskSecretValue(plusOneKey) : 'Not Set',
-          hasValue: plusOneConfigured,
+          key: 'inlomax_api_key',
+          label: 'Inlomax API Key',
+          maskedValue: inlomaxKey ? maskSecretValue(inlomaxKey) : 'Not Set',
+          hasValue: inlomaxConfigured,
+          revealable: false,
+        },
+        {
+          key: 'inlomax_webhook_secret',
+          label: 'Inlomax Webhook Secret',
+          maskedValue: inlomaxWebhookSecret ? maskSecretValue(inlomaxWebhookSecret) : 'Not Set',
+          hasValue: Boolean(inlomaxWebhookSecret),
           revealable: false,
         },
       ],
       lastCheckedAt: checkedAt,
-      lastTestOk: plusOneConfigured,
-      lastTestMessage: plusOneConfigured
-        ? 'PLUSONE_API_KEY configured on backend'
-        : 'Set PLUSONE_API_KEY in Environment Variables / Secrets to enable live data delivery',
+      lastTestOk: inlomaxConfigured,
+      lastTestMessage: inlomaxConfigured
+        ? `INLOMAX_API_KEY configured on backend (${inlomaxEnv === 'sandbox' ? 'Sandbox' : 'Live'})`
+        : 'Set INLOMAX_API_KEY in Admin > Live Pricing Ledger > Inlomax or backend Secrets',
     });
 
     // 6. AI Studio / App Hosting / Domain

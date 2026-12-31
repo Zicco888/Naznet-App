@@ -11,7 +11,7 @@ import {
   Layers,
   User,
 } from 'lucide-react';
-import { PlusOneApiLogEntry, adminFetchPlusOneLogs } from '../../lib/plusOneData';
+import { InlomaxApiLogEntry, adminFetchInlomaxLogs } from '../../lib/inlomax';
 import { getAdminPocketBase } from '../../lib/pocketbaseClient';
 
 interface ApiLogsPanelProps {
@@ -33,7 +33,7 @@ function classifyErrorTone(err?: string, raw?: string): 'invalid' | 'balance' | 
 }
 
 export const ApiLogsPanel: React.FC<ApiLogsPanelProps> = ({ showToast }) => {
-  const [logs, setLogs] = useState<PlusOneApiLogEntry[]>([]);
+  const [logs, setLogs] = useState<InlomaxApiLogEntry[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lowBalanceAlert, setLowBalanceAlert] = useState<{
@@ -52,17 +52,23 @@ export const ApiLogsPanel: React.FC<ApiLogsPanelProps> = ({ showToast }) => {
     setErrorMsg(null);
     try {
       await getAdminPocketBase().catch(() => null);
-      const res = await adminFetchPlusOneLogs(180, {
-        action: actionFilter,
-        status: statusFilter,
-        q: searchQ,
+      const res = await adminFetchInlomaxLogs({
+        limit: 180,
+        action: actionFilter !== 'all' ? actionFilter : undefined,
       });
       if (!res.success) {
         setErrorMsg(res.message || 'Could not load API logs.');
         return;
       }
-      setLogs(res.logs || []);
-      setLowBalanceAlert(res.lowBalanceAlert || null);
+      const q = searchQ.trim().toLowerCase();
+      const filtered = (res.logs || []).filter((l) => {
+        if (statusFilter === 'failed' && l.ok) return false;
+        if (statusFilter === 'success' && !l.ok) return false;
+        if (!q) return true;
+        return JSON.stringify(l).toLowerCase().includes(q);
+      });
+      setLogs(filtered);
+      setLowBalanceAlert(null);
     } finally {
       setIsLoading(false);
     }
@@ -92,7 +98,7 @@ export const ApiLogsPanel: React.FC<ApiLogsPanelProps> = ({ showToast }) => {
             <div>
               <h2 className="text-lg font-black text-white tracking-tight">API Logs &amp; Debug Console</h2>
               <p className="text-xs text-slate-400">
-                Every data purchase &amp; Test Buy attempt — full raw PlusOneData request/response (keys redacted).
+                Every VTU purchase &amp; webhook event — full raw Inlomax request/response (keys redacted).
               </p>
             </div>
           </div>
@@ -112,7 +118,7 @@ export const ApiLogsPanel: React.FC<ApiLogsPanelProps> = ({ showToast }) => {
           <div className="p-3.5 rounded-2xl bg-rose-950/70 border border-rose-500/60 text-rose-100 text-xs flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
             <div>
-              <p className="font-black text-rose-200">Low PlusOneData Balance Alert</p>
+              <p className="font-black text-rose-200">Low Inlomax Balance Alert</p>
               <p className="mt-0.5">{lowBalanceAlert.message}</p>
             </div>
           </div>
@@ -318,7 +324,7 @@ export const ApiLogsPanel: React.FC<ApiLogsPanelProps> = ({ showToast }) => {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div className="bg-black/60 border border-slate-800 rounded-2xl p-3 space-y-1.5">
                     <span className="block text-[10px] uppercase font-black tracking-wider text-purple-300">
-                      Full Request JSON Sent to PlusOneData
+                      Full Request JSON Sent to Inlomax
                     </span>
                     <pre className="text-[11px] font-mono text-slate-200 whitespace-pre-wrap break-all max-h-60 overflow-y-auto">
                       {reqText}

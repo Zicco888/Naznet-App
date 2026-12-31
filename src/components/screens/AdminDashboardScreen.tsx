@@ -182,10 +182,9 @@ import {
 } from '../../utils/kycStorage';
 import { isBuilderMode, isUserAdmin, replaceBrowserPath } from '../../utils/authGuard';
 import {
-  adminSyncPlusOnePlans,
-  adminFetchPlusOneBalance,
-  PlusOneBalanceResponse,
-} from '../../lib/plusOneData';
+  adminFetchInlomaxBalance,
+  InlomaxBalanceResponse,
+} from '../../lib/inlomax';
 
 export interface AdminDashboardScreenProps {
   referrals: UnifiedReferral[];
@@ -236,55 +235,35 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
     };
   }, []);
 
-  // Silent background Safe-Upsert sync on Admin login / dashboard entry (never deletes saved plans)
-  useEffect(() => {
-    if (!hasAdminAccess) return;
-    try {
-      const lastAuto = Number(sessionStorage.getItem('naznet_admin_login_autosync_at') || '0');
-      if (Date.now() - lastAuto < 5 * 60 * 1000) return;
-      sessionStorage.setItem('naznet_admin_login_autosync_at', String(Date.now()));
-    } catch {
-      // continue
-    }
-    void adminSyncPlusOnePlans({ silent: true })
-      .then((res) => {
-        if (res.success && !res.skipped) {
-          window.dispatchEvent(new CustomEvent('naznet_data_plans_updated'));
-          window.dispatchEvent(new CustomEvent('naznet_pricing_updated'));
-        }
-      })
-      .catch(() => undefined);
-  }, [hasAdminAccess]);
-
-  const [plusOneDashBal, setPlusOneDashBal] = useState<PlusOneBalanceResponse | null>(null);
-  const [isRefreshingPlusOneDashBal, setIsRefreshingPlusOneDashBal] = useState(false);
+  const [inlomaxDashBal, setInlomaxDashBal] = useState<InlomaxBalanceResponse | null>(null);
+  const [isRefreshingInlomaxDashBal, setIsRefreshingInlomaxDashBal] = useState(false);
   const [paystackModalOpen, setPaystackModalOpen] = useState(false);
   const [paystackModalTab, setPaystackModalTab] = useState<PaystackModalTab>('reconcile');
 
-  const refreshPlusOneDashBalance = useCallback(async () => {
-    setIsRefreshingPlusOneDashBal(true);
+  const refreshInlomaxDashBalance = useCallback(async () => {
+    setIsRefreshingInlomaxDashBal(true);
     try {
-      const bal = await adminFetchPlusOneBalance();
-      setPlusOneDashBal(bal);
+      const bal = await adminFetchInlomaxBalance();
+      setInlomaxDashBal(bal);
     } catch {
       // non-fatal
     } finally {
-      setIsRefreshingPlusOneDashBal(false);
+      setIsRefreshingInlomaxDashBal(false);
     }
   }, []);
 
   useEffect(() => {
     if (!hasAdminAccess) return;
-    void refreshPlusOneDashBalance();
+    void refreshInlomaxDashBalance();
     const handleBalUpdate = (e: Event) => {
-      const detail = (e as CustomEvent<PlusOneBalanceResponse>).detail;
-      if (detail) setPlusOneDashBal(detail);
+      const detail = (e as CustomEvent<InlomaxBalanceResponse>).detail;
+      if (detail) setInlomaxDashBal(detail);
     };
-    window.addEventListener('naznet_plusone_balance_updated', handleBalUpdate);
+    window.addEventListener('naznet_inlomax_balance_updated', handleBalUpdate);
     return () => {
-      window.removeEventListener('naznet_plusone_balance_updated', handleBalUpdate);
+      window.removeEventListener('naznet_inlomax_balance_updated', handleBalUpdate);
     };
-  }, [hasAdminAccess, refreshPlusOneDashBalance]);
+  }, [hasAdminAccess, refreshInlomaxDashBalance]);
 
   // Staff State & Authentication
   const [currentStaff, setCurrentStaffState] = useState<StaffMember>(() => getCurrentStaff());
@@ -524,15 +503,7 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
       setLoginIdentifierInput('');
       setLoginPasswordInput('');
       showToast(`Logged in as ${res.staff.name} (${String(res.staff.role).replace('_', ' ').toUpperCase()})`);
-      // Trigger silent safe-upsert data plans sync on Admin login
-      void adminSyncPlusOnePlans({ silent: true })
-        .then((syncRes) => {
-          if (syncRes.success && !syncRes.skipped) {
-            window.dispatchEvent(new CustomEvent('naznet_data_plans_updated'));
-            window.dispatchEvent(new CustomEvent('naznet_pricing_updated'));
-          }
-        })
-        .catch(() => undefined);
+      void refreshInlomaxDashBalance();
     } else {
       setLoginError(res.error || 'Authentication failed. Please verify credentials.');
     }
@@ -2765,9 +2736,9 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
 
       {/* Main Admin Content Canvas */}
       <main className="flex-1 bg-slate-950 p-4 sm:p-6 lg:p-8 overflow-y-auto">
-        {plusOneDashBal &&
-          typeof plusOneDashBal.balance === 'number' &&
-          plusOneDashBal.balance < (plusOneDashBal.lowBalanceThreshold ?? 5000) && (
+        {inlomaxDashBal &&
+          typeof inlomaxDashBal.balance === 'number' &&
+          inlomaxDashBal.balance < (inlomaxDashBal.lowBalanceThreshold ?? 5000) && (
             <div className="mb-5 rounded-2xl border-2 border-red-400 bg-gradient-to-r from-red-700 via-rose-600 to-red-700 p-4 sm:p-5 text-white shadow-2xl shadow-red-900/50">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
@@ -2776,32 +2747,27 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm sm:text-base font-black tracking-wide uppercase">
-                      FUND YOUR PLUSONEDATA WALLET - Balance Low
+                      FUND YOUR INLOMAX WALLET - Balance Low
                     </p>
                     <p className="text-xs sm:text-sm font-bold text-red-100 mt-0.5 tabular-nums">
-                      Current PlusOneData Balance: ₦
-                      {plusOneDashBal.balance.toLocaleString('en-NG', {
+                      Current Inlomax Balance: ₦
+                      {inlomaxDashBal.balance.toLocaleString('en-NG', {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })}{' '}
                       (Recommended minimum: ₦
-                      {(plusOneDashBal.lowBalanceThreshold ?? 5000).toLocaleString('en-NG')})
+                      {(inlomaxDashBal.lowBalanceThreshold ?? 5000).toLocaleString('en-NG')})
                     </p>
-                    {plusOneDashBal.lowBalanceAlert?.message && (
-                      <p className="text-[11px] text-yellow-200 font-semibold mt-1 break-words">
-                        {plusOneDashBal.lowBalanceAlert.message}
-                      </p>
-                    )}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    disabled={isRefreshingPlusOneDashBal}
-                    onClick={refreshPlusOneDashBalance}
+                    disabled={isRefreshingInlomaxDashBal}
+                    onClick={refreshInlomaxDashBalance}
                     className="px-3 py-2 rounded-xl bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
                   >
-                    {isRefreshingPlusOneDashBal ? 'Checking...' : 'Recheck'}
+                    {isRefreshingInlomaxDashBal ? 'Checking...' : 'Recheck'}
                   </button>
                   <button
                     type="button"
@@ -4715,7 +4681,8 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                                 const pu = String(tx.providerUsed || tx.metadata?.provider_used || '').toLowerCase();
                                 if (!pu) return null;
                                 const isMaskawa = pu.includes('maskawa');
-                                const label = isMaskawa ? 'Maskawa' : 'PlusOneData';
+                                const isLegacyPlusOne = pu.includes('plusone');
+                                const label = isMaskawa ? 'Maskawa' : isLegacyPlusOne ? 'PlusOneData (legacy)' : 'Inlomax';
                                 const cls = isMaskawa
                                   ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                                   : 'bg-purple-500/20 text-purple-300 border-purple-500/40';

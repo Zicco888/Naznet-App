@@ -33,7 +33,7 @@ import {
   verifyServerCableSmartcard,
   fetchVtuServicesStatus,
   generateVtuReference,
-} from '../../lib/plusOneData';
+} from '../../lib/inlomax';
 import {
   Bell,
   Eye,
@@ -120,7 +120,7 @@ export const HomeScreen: React.FC = () => {
   const [activeCompletedInvoice, setActiveCompletedInvoice] =
     useState<ShopInvoice | null>(null);
 
-  // Live PlusOneData Cable TV modal state
+  // Live Inlomax Cable TV modal state
   const [cableProvider, setCableProvider] = useState<'DSTV' | 'GOTV' | 'STARTIMES'>('DSTV');
   const [smartCardNumber, setSmartCardNumber] = useState('');
   const [allCablePlans, setAllCablePlans] = useState<CablePlanItem[]>([]);
@@ -1495,7 +1495,7 @@ export const HomeScreen: React.FC = () => {
 
       {/* Transfer Funds Modal intentionally removed — Naznet Balance is for VTU ONLY */}
 
-      {/* Live PlusOneData Cable TV Modal */}
+      {/* Live Inlomax Cable TV Modal */}
       {showCableTvModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-5 w-full max-w-sm shadow-2xl space-y-3.5 max-h-[90vh] overflow-y-auto">

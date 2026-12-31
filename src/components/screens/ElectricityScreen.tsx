@@ -11,7 +11,7 @@ import {
   verifyServerElectricityMeter,
   fetchVtuServicesStatus,
   generateVtuReference,
-} from '../../lib/plusOneData';
+} from '../../lib/inlomax';
 
 export const ElectricityScreen: React.FC = () => {
   const { user, goBack, navigateTo, purchaseElectricity } = useApp();
@@ -21,6 +21,7 @@ export const ElectricityScreen: React.FC = () => {
       const code = p.id.toUpperCase();
       return {
         id: code,
+        serviceID: code,
         code,
         name: p.name,
         shortName: code,

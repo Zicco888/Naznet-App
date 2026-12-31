@@ -258,9 +258,11 @@ export function parseVtReceiptData(tx: Transaction): ParsedVtReceiptData {
   const providerRaw = String(
     tx.providerUsed || meta.provider_used || tx.provider || meta.provider || ''
   ).trim();
-  let provider = 'PlusOneData';
+  let provider = 'Inlomax';
   if (/maskawa/i.test(providerRaw) || /maskawa/i.test(rawDetails)) {
     provider = 'Maskawa';
+  } else if (/inlomax/i.test(providerRaw) || /INL\|/i.test(rawDetails) || /inlomax/i.test(rawDetails)) {
+    provider = 'Inlomax';
   } else if (/plusone/i.test(providerRaw) || /P1#/i.test(rawDetails) || /plusone/i.test(rawDetails)) {
     provider = 'PlusOneData';
   } else if (providerRaw) {
@@ -284,6 +286,7 @@ export function parseVtReceiptData(tx: Transaction): ParsedVtReceiptData {
         (p) =>
           !/^Ref:/i.test(p) &&
           !/^P1#/i.test(p) &&
+          !/^INL\|/i.test(p) &&
           !/\bto\s+\d{7,15}\b/i.test(p) &&
           !/\[PENDING\]/i.test(p)
       );
@@ -306,7 +309,7 @@ export function parseVtReceiptData(tx: Transaction): ParsedVtReceiptData {
     statusMessage = 'Request timed out. Your wallet is protected.';
   }
   statusMessage = statusMessage
-    .replace(/\b(plusonedata|plusone|maskawasub|maskawa)\b/gi, 'Naznet')
+    .replace(/\b(inlomax|plusonedata|plusone|maskawasub|maskawa)\b/gi, 'Naznet')
     .trim();
 
   const lowerMsg = statusMessage.toLowerCase();

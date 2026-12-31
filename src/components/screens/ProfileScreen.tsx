@@ -379,7 +379,7 @@ export const ProfileScreen: React.FC = () => {
                   <div>
                     <h3 className="text-xs font-black text-white">Providers &amp; Pricing</h3>
                     <p className="text-[10px] text-blue-100">
-                      Manage PlusOneData, Maskawa &amp; plan mapping
+                      Manage Inlomax, Maskawa &amp; plan mapping
                     </p>
                   </div>
                 </div>

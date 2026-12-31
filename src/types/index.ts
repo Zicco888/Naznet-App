@@ -117,7 +117,7 @@ export interface Transaction {
   paystackRef?: string;
   receiptType?: 'vtu' | 'market' | string;
   provider?: string;
-  providerUsed?: 'plusonedata' | 'maskawa' | string;
+  providerUsed?: 'inlomax' | 'maskawa' | string;
   fallbackAttempted?: boolean;
   primaryFailureReason?: string;
   metadata?: Record<string, any>;

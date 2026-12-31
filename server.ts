@@ -25,7 +25,7 @@ import {
   type StarLevelConfigItem,
 } from './server/starLevelsRoutes.ts';
 import { registerEasyBuyActivityRoutes } from './server/easyBuyActivityRoutes.ts';
-import { registerPlusOneDataRoutes, setDataFailoverBridge } from './server/plusOneDataRoutes.ts';
+import { registerInlomaxRoutes, setDataFailoverBridge } from './server/inlomaxRoutes.ts';
 import { registerMaskawaRoutes } from './server/maskawaRoutes.ts';
 import {
   registerMonnifyEasyBuyRoutes,
@@ -12946,7 +12946,7 @@ export function createApp() {
     resolveAuthenticatedPbUser: (req) => resolveAuthenticatedPbUser(req),
   });
 
-  registerPlusOneDataRoutes(app, {
+  registerInlomaxRoutes(app, {
     pocketbaseUpstream: POCKETBASE_UPSTREAM,
     resolveServerPbSuperuserToken: async (req, allowIncomingHeader = false) => {
       try {

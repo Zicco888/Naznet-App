@@ -1,15 +1,15 @@
 /**
  * Server-only VTU Provider & Automatic Failover Layer
- * Providers: plusonedata | maskawa (https://maskawasubapi.com)
+ * Providers: inlomax | maskawa (https://maskawasubapi.com)
  *
  * SECURITY:
- * - Reads PLUSONE_API_KEY and MASKAWA_API_TOKEN strictly from server process.env.
+ * - Reads INLOMAX_API_KEY and MASKAWA_API_TOKEN strictly from server process.env.
  * - Never exposes API tokens or provider names to customer responses.
  * - Allowlists HTTPS hosts strictly to maskawasubapi.com / *.maskawasubapi.com.
  */
 
-export type FailoverProviderId = 'plusonedata' | 'maskawa';
-export type FailoverPriority = 'plusonedata_first' | 'maskawa_first';
+export type FailoverProviderId = 'inlomax' | 'maskawa';
+export type FailoverPriority = 'inlomax_first' | 'maskawa_first';
 export type CanonicalNetwork = 'MTN' | 'Airtel' | 'Glo' | '9mobile';
 
 export interface MaskawaPlanRecord {
@@ -61,7 +61,7 @@ export interface PlanFallbackMapping {
 }
 
 export interface FailoverConfig {
-  plusonedataEnabled: boolean;
+  inlomaxEnabled: boolean;
   maskawaEnabled: boolean;
   priority: FailoverPriority;
   maskawaTestMode: boolean;
@@ -90,8 +90,8 @@ export interface FailoverExecutionInput {
   mapping: PlanFallbackMapping | null;
   config: FailoverConfig;
   isPhoneValid: boolean;
-  callPrimaryPlusOne: () => Promise<ProviderCallOutcome>;
-  checkPlusOneStatus: () => Promise<ProviderCallOutcome>;
+  callPrimaryInlomax: () => Promise<ProviderCallOutcome>;
+  checkInlomaxStatus: () => Promise<ProviderCallOutcome>;
   callMaskawa: (plan: MaskawaPlanRecord) => Promise<ProviderCallOutcome>;
   checkMaskawaStatus: (providerTxId?: string) => Promise<ProviderCallOutcome>;
 }
@@ -163,9 +163,13 @@ export function redactMaskawaSecrets(input: string): string {
   if (tok && tok.length >= 6) {
     out = out.split(tok).join('[REDACTED]');
   }
-  const p1 = String(process.env.PLUSONE_API_KEY || '').trim();
-  if (p1 && p1.length >= 6) {
-    out = out.split(p1).join('[REDACTED]');
+  const inl = String(process.env.INLOMAX_API_KEY || '').trim();
+  if (inl && inl.length >= 6) {
+    out = out.split(inl).join('[REDACTED]');
+  }
+  const inlWh = String(process.env.INLOMAX_WEBHOOK_SECRET || '').trim();
+  if (inlWh && inlWh.length >= 6) {
+    out = out.split(inlWh).join('[REDACTED]');
   }
   out = out.replace(/(Token|Bearer)\s+[A-Za-z0-9._-]+/gi, '$1 [REDACTED]');
   return out;
@@ -421,7 +425,7 @@ export async function executeDataPurchaseWithFailover(
 
   // 1. Validate phone number BEFORE calling any provider or attempting fallback
   if (!isPhoneValid) {
-    return failRefund(config.priority === 'maskawa_first' ? 'maskawa' : 'plusonedata', {
+    return failRefund(config.priority === 'maskawa_first' ? 'maskawa' : 'inlomax', {
       fallbackAttempted: false,
       primaryFailureReason: 'Invalid phone number',
       customerMessage: 'Invalid phone number. Your wallet has been refunded automatically.',
@@ -459,19 +463,15 @@ export async function executeDataPurchaseWithFailover(
     return { ok: true, plan: maskawaPlan };
   };
 
-  const runPlusOneAttempt = async (phase: 'primary' | 'fallback'): Promise<ProviderCallOutcome> => {
-    const out = await input.callPrimaryPlusOne();
-    attempts.push({ provider: 'plusonedata', phase, outcome: out });
+  const runInlomaxAttempt = async (phase: 'primary' | 'fallback'): Promise<ProviderCallOutcome> => {
+    const out = await input.callPrimaryInlomax();
+    attempts.push({ provider: 'inlomax', phase, outcome: out });
+    // CRITICAL SAFETY: Timeout / no response stays pending — NEVER auto-refund or retry!
     if (out.state === 'timeout') {
-      const checked = await input.checkPlusOneStatus();
-      attempts.push({ provider: 'plusonedata', phase: 'status_check', outcome: checked });
-      if (checked.state === 'success' || checked.state === 'pending') {
-        return checked;
-      }
       return {
         ...out,
-        state: 'failed',
-        message: checked.message || out.message || 'Primary provider timed out (confirmed not delivered)',
+        state: 'pending',
+        message: out.message || 'Provider timed out. Order marked pending awaiting confirmation.',
       };
     }
     return out;
@@ -499,22 +499,22 @@ export async function executeDataPurchaseWithFailover(
   };
 
   const first: FailoverProviderId =
-    config.priority === 'maskawa_first' && config.maskawaEnabled ? 'maskawa' : 'plusonedata';
-  const second: FailoverProviderId = first === 'plusonedata' ? 'maskawa' : 'plusonedata';
+    config.priority === 'maskawa_first' && config.maskawaEnabled ? 'maskawa' : 'inlomax';
+  const second: FailoverProviderId = first === 'inlomax' ? 'maskawa' : 'inlomax';
 
   // ==================== PRIMARY ATTEMPT ====================
   let primaryOutcome: ProviderCallOutcome;
   let primaryCost = customerPlan.providerCost;
 
-  if (first === 'plusonedata') {
-    if (!config.plusonedataEnabled) {
+  if (first === 'inlomax') {
+    if (!config.inlomaxEnabled) {
       primaryOutcome = {
         state: 'failed',
         httpStatus: 503,
-        message: 'PlusOneData provider is disabled by Admin',
+        message: 'Inlomax provider is disabled by Admin',
       };
     } else {
-      primaryOutcome = await runPlusOneAttempt('primary');
+      primaryOutcome = await runInlomaxAttempt('primary');
     }
   } else {
     const elig = checkMaskawaFallbackEligibility();
@@ -579,7 +579,7 @@ export async function executeDataPurchaseWithFailover(
   if (second === 'maskawa') {
     const elig = checkMaskawaFallbackEligibility();
     if (!elig.ok) {
-      return failRefund('plusonedata', {
+      return failRefund('inlomax', {
         fallbackAttempted: false,
         primaryFailureReason,
         fallbackBlockedReason: elig.reason,
@@ -601,7 +601,7 @@ export async function executeDataPurchaseWithFailover(
         providerTxId: backupOutcome.providerTxId,
         providerRef: backupOutcome.providerRef || input.reference,
         customerMessage: 'Successful', // STRICTLY no provider name!
-        adminLogNote: `Failover succeeded via maskawa after plusonedata failed (${primaryFailureReason}).`,
+        adminLogNote: `Failover succeeded via maskawa after inlomax failed (${primaryFailureReason}).`,
         attempts,
       };
     }
@@ -619,7 +619,7 @@ export async function executeDataPurchaseWithFailover(
         providerTxId: backupOutcome.providerTxId,
         providerRef: backupOutcome.providerRef || input.reference,
         customerMessage: 'Processing. Your data will be delivered shortly.',
-        adminLogNote: `Failover pending via maskawa after plusonedata failed (${primaryFailureReason}). Polling status until final result.`,
+        adminLogNote: `Failover pending via maskawa after inlomax failed (${primaryFailureReason}). Polling status until final result.`,
         attempts,
       };
     }
@@ -628,59 +628,59 @@ export async function executeDataPurchaseWithFailover(
       fallbackAttempted: true,
       primaryFailureReason,
       secondaryFailureReason: backupOutcome.message,
-      adminLogNote: `Both providers failed. PlusOneData: ${primaryFailureReason} | Maskawa: ${backupOutcome.message}. Wallet refunded.`,
+      adminLogNote: `Both providers failed. Inlomax: ${primaryFailureReason} | Maskawa: ${backupOutcome.message}. Wallet refunded.`,
     });
   }
 
-  // Second is plusonedata (only when priority === 'maskawa_first')
-  if (!config.plusonedataEnabled) {
+  // Second is inlomax (only when priority === 'maskawa_first')
+  if (!config.inlomaxEnabled) {
     return failRefund('maskawa', {
       fallbackAttempted: false,
       primaryFailureReason,
-      fallbackBlockedReason: 'PlusOneData backup is disabled by Admin.',
+      fallbackBlockedReason: 'Inlomax backup is disabled by Admin.',
     });
   }
 
-  const p1Backup = await runPlusOneAttempt('fallback');
-  if (p1Backup.state === 'success') {
+  const inlBackup = await runInlomaxAttempt('fallback');
+  if (inlBackup.state === 'success') {
     return {
       finalState: 'success',
-      providerUsed: 'plusonedata',
+      providerUsed: 'inlomax',
       providerCost: roundNaira(customerPlan.providerCost),
       sellingPrice,
       profit: roundNaira(sellingPrice - customerPlan.providerCost),
       refunded: false,
       fallbackAttempted: true,
       primaryFailureReason,
-      providerTxId: p1Backup.providerTxId,
-      providerRef: p1Backup.providerRef || input.reference,
+      providerTxId: inlBackup.providerTxId,
+      providerRef: inlBackup.providerRef || input.reference,
       customerMessage: 'Successful',
-      adminLogNote: `Failover succeeded via plusonedata after maskawa failed (${primaryFailureReason}).`,
+      adminLogNote: `Failover succeeded via inlomax after maskawa failed (${primaryFailureReason}).`,
       attempts,
     };
   }
-  if (p1Backup.state === 'pending') {
+  if (inlBackup.state === 'pending') {
     return {
       finalState: 'pending',
-      providerUsed: 'plusonedata',
+      providerUsed: 'inlomax',
       providerCost: roundNaira(customerPlan.providerCost),
       sellingPrice,
       profit: roundNaira(sellingPrice - customerPlan.providerCost),
       refunded: false,
       fallbackAttempted: true,
       primaryFailureReason,
-      providerTxId: p1Backup.providerTxId,
-      providerRef: p1Backup.providerRef || input.reference,
+      providerTxId: inlBackup.providerTxId,
+      providerRef: inlBackup.providerRef || input.reference,
       customerMessage: 'Processing. Your data will be delivered shortly.',
-      adminLogNote: `Failover pending via plusonedata after maskawa failed (${primaryFailureReason}).`,
+      adminLogNote: `Failover pending via inlomax after maskawa failed (${primaryFailureReason}).`,
       attempts,
     };
   }
-  return failRefund('plusonedata', {
+  return failRefund('inlomax', {
     fallbackAttempted: true,
     primaryFailureReason,
-    secondaryFailureReason: p1Backup.message,
-    adminLogNote: `Both providers failed. Maskawa: ${primaryFailureReason} | PlusOneData: ${p1Backup.message}. Wallet refunded.`,
+    secondaryFailureReason: inlBackup.message,
+    adminLogNote: `Both providers failed. Maskawa: ${primaryFailureReason} | Inlomax: ${inlBackup.message}. Wallet refunded.`,
   });
 }
 

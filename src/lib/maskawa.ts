@@ -2,11 +2,11 @@ import { buildStaffAuthHeaders } from './staffManagement';
 import { getActiveEasyBuyStaffSession } from './easyBuyStaffApi';
 
 export type CanonicalNetwork = 'MTN' | 'Airtel' | 'Glo' | '9mobile';
-export type FailoverPriority = 'plusonedata_first' | 'maskawa_first';
+export type FailoverPriority = 'inlomax_first' | 'maskawa_first';
 export type MaskawaTestScenario = 'success' | 'pending' | 'failed';
 
 export interface MaskawaFailoverConfig {
-  plusonedataEnabled: boolean;
+  inlomaxEnabled: boolean;
   maskawaEnabled: boolean;
   priority: FailoverPriority;
   maskawaTestMode: boolean;
@@ -139,7 +139,7 @@ export async function adminUpdateMaskawaConfig(
   patch: Partial<
     Pick<
       MaskawaFailoverConfig,
-      'plusonedataEnabled' | 'maskawaEnabled' | 'priority' | 'maskawaTestMode' | 'maskawaTestScenario'
+      'inlomaxEnabled' | 'maskawaEnabled' | 'priority' | 'maskawaTestMode' | 'maskawaTestScenario'
     >
   >
 ): Promise<{ success: boolean; config?: MaskawaFailoverConfig; message: string }> {

@@ -32,7 +32,7 @@ import { pbDb as supabase } from '../../lib/pocketbaseClient';
 import { CreateInvoiceModal } from '../modals/CreateInvoiceModal';
 import { VTReceipt, isVtuTransaction, getVtuDisplayKind } from '../VTReceipt';
 import { getThumbnailImageUrl, handleOptimizedImageError } from '../../lib/imageOptimization';
-import { triggerAutoRefundDataTx } from '../../lib/plusOneData';
+import { triggerAutoRefundDataTx } from '../../lib/inlomax';
 
 type TxFilterTab =
   | 'All'

@@ -53,9 +53,9 @@ const baseMapping: PlanFallbackMapping = {
 };
 
 const baseConfig: FailoverConfig = {
-  plusonedataEnabled: true,
+  inlomaxEnabled: true,
   maskawaEnabled: true,
-  priority: 'plusonedata_first',
+  priority: 'inlomax_first',
   maskawaTestMode: true,
   maskawaTestScenario: 'success',
   updatedAt: new Date().toISOString(),
@@ -64,13 +64,13 @@ const baseConfig: FailoverConfig = {
 
 function assertNoProviderNames(msg: string) {
   assert.ok(
-    !/plusonedata|plusone|maskawasub|maskawa/i.test(msg),
+    !/inlomax|plusonedata|plusone|maskawasub|maskawa/i.test(msg),
     `Customer message leaked provider name: "${msg}"`
   );
 }
 
 async function runTests() {
-  // Test 1: PlusOne succeeds -> Maskawa NOT called
+  // Test 1: Inlomax succeeds -> Maskawa NOT called
   {
     let maskawaCalls = 0;
     const res = await executeDataPurchaseWithFailover({
@@ -81,13 +81,13 @@ async function runTests() {
       mapping: baseMapping,
       config: baseConfig,
       isPhoneValid: true,
-      callPrimaryPlusOne: async () => ({
+      callPrimaryInlomax: async () => ({
         state: 'success',
         httpStatus: 200,
-        providerTxId: 'P1-100',
+        providerTxId: 'INL-100',
         message: 'Successful',
       }),
-      checkPlusOneStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'not needed' }),
+      checkInlomaxStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'not needed' }),
       callMaskawa: async () => {
         maskawaCalls++;
         return { state: 'success', httpStatus: 201, message: 'should not run' };
@@ -95,16 +95,16 @@ async function runTests() {
       checkMaskawaStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'not needed' }),
     });
     assert.equal(res.finalState, 'success');
-    assert.equal(res.providerUsed, 'plusonedata');
+    assert.equal(res.providerUsed, 'inlomax');
     assert.equal(res.fallbackAttempted, false);
     assert.equal(res.refunded, false);
     assert.equal(res.profit, 90);
     assert.equal(maskawaCalls, 0);
     assertNoProviderNames(res.customerMessage);
-    console.log('PASS Test 1: PlusOne success -> Maskawa not called');
+    console.log('PASS Test 1: Inlomax success -> Maskawa not called');
   }
 
-  // Test 2: PlusOne fails -> Maskawa delivers same plan, customer sees no provider name
+  // Test 2: Inlomax fails -> Maskawa delivers same plan, customer sees no provider name
   {
     let maskawaCalls = 0;
     const res = await executeDataPurchaseWithFailover({
@@ -115,12 +115,12 @@ async function runTests() {
       mapping: baseMapping,
       config: baseConfig,
       isPhoneValid: true,
-      callPrimaryPlusOne: async () => ({
+      callPrimaryInlomax: async () => ({
         state: 'failed',
         httpStatus: 503,
         message: 'Primary provider out of stock',
       }),
-      checkPlusOneStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'not found' }),
+      checkInlomaxStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'not found' }),
       callMaskawa: async (plan) => {
         maskawaCalls++;
         assert.equal(plan.providerPlanId, '319');
@@ -137,7 +137,7 @@ async function runTests() {
     assert.equal(res.primaryFailureReason, 'Primary provider out of stock');
     assert.equal(maskawaCalls, 1);
     assertNoProviderNames(res.customerMessage);
-    console.log('PASS Test 2: PlusOne fail -> Maskawa delivers same plan silently');
+    console.log('PASS Test 2: Inlomax fail -> Maskawa delivers same plan silently');
   }
 
   // Test 3: Both fail -> auto-refund, profit 0, cost 0
@@ -150,12 +150,12 @@ async function runTests() {
       mapping: baseMapping,
       config: baseConfig,
       isPhoneValid: true,
-      callPrimaryPlusOne: async () => ({
+      callPrimaryInlomax: async () => ({
         state: 'failed',
         httpStatus: 500,
-        message: 'PlusOne server error',
+        message: 'Inlomax server error',
       }),
-      checkPlusOneStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'not found' }),
+      checkInlomaxStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'not found' }),
       callMaskawa: async () => ({
         state: 'failed',
         httpStatus: 400,
@@ -184,11 +184,11 @@ async function runTests() {
       mapping: baseMapping,
       config: baseConfig,
       isPhoneValid: false,
-      callPrimaryPlusOne: async () => {
+      callPrimaryInlomax: async () => {
         p1Calls++;
         return { state: 'failed', httpStatus: 400, message: 'bad' };
       },
-      checkPlusOneStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'n/a' }),
+      checkInlomaxStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'n/a' }),
       callMaskawa: async () => {
         maskawaCalls++;
         return { state: 'success', httpStatus: 201, message: 'should not run' };
@@ -215,13 +215,13 @@ async function runTests() {
       mapping: baseMapping,
       config: baseConfig,
       isPhoneValid: true,
-      callPrimaryPlusOne: async () => ({
+      callPrimaryInlomax: async () => ({
         state: 'failed',
         httpStatus: 400,
         invalidPhone: true,
         message: 'Invalid mobile number for network',
       }),
-      checkPlusOneStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'n/a' }),
+      checkInlomaxStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'n/a' }),
       callMaskawa: async () => {
         maskawaCalls++;
         return { state: 'success', httpStatus: 201, message: 'should not run' };
@@ -248,8 +248,8 @@ async function runTests() {
       mapping: baseMapping,
       config: baseConfig,
       isPhoneValid: true,
-      callPrimaryPlusOne: async () => ({ state: 'failed', httpStatus: 500, message: 'down' }),
-      checkPlusOneStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'n/a' }),
+      callPrimaryInlomax: async () => ({ state: 'failed', httpStatus: 500, message: 'down' }),
+      checkInlomaxStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'n/a' }),
       callMaskawa: async () => {
         maskawaCalls++;
         return { state: 'success', httpStatus: 201, message: 'should not run' };
@@ -276,7 +276,7 @@ async function runTests() {
     console.log('PASS Test 6: Exact size/validity matching enforced (7d!=30d, 1GB!=2GB, 1000MB==1024MB)');
   }
 
-  // Test 7: Timeout + status check says success -> NO fallback, NO double delivery
+  // Test 7: Inlomax timeout -> stays pending, NO auto-refund, NO retry, NO fallback
   {
     let statusChecked = 0;
     let maskawaCalls = 0;
@@ -288,14 +288,14 @@ async function runTests() {
       mapping: baseMapping,
       config: baseConfig,
       isPhoneValid: true,
-      callPrimaryPlusOne: async () => ({
+      callPrimaryInlomax: async () => ({
         state: 'timeout',
         httpStatus: null,
         message: 'Timeout after 25s',
       }),
-      checkPlusOneStatus: async () => {
+      checkInlomaxStatus: async () => {
         statusChecked++;
-        return { state: 'success', httpStatus: 200, providerTxId: 'P1-RECOVERED', message: 'Delivered' };
+        return { state: 'success', httpStatus: 200, providerTxId: 'INL-RECOVERED', message: 'Delivered' };
       },
       callMaskawa: async () => {
         maskawaCalls++;
@@ -303,12 +303,14 @@ async function runTests() {
       },
       checkMaskawaStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'n/a' }),
     });
-    assert.equal(statusChecked, 1);
+    assert.equal(statusChecked, 0);
     assert.equal(maskawaCalls, 0);
-    assert.equal(res.finalState, 'success');
-    assert.equal(res.providerUsed, 'plusonedata');
+    assert.equal(res.finalState, 'pending');
+    assert.equal(res.refunded, false);
+    assert.equal(res.providerUsed, 'inlomax');
     assert.equal(res.fallbackAttempted, false);
-    console.log('PASS Test 7: Timeout status check prevented double delivery');
+    assertNoProviderNames(res.customerMessage);
+    console.log('PASS Test 7: Inlomax timeout stays pending with no auto-refund or retry');
   }
 
   // Test 8: Maskawa returns pending -> mark pending, NO refund, NO retry
@@ -322,8 +324,8 @@ async function runTests() {
       mapping: baseMapping,
       config: baseConfig,
       isPhoneValid: true,
-      callPrimaryPlusOne: async () => ({ state: 'failed', httpStatus: 503, message: 'down' }),
-      checkPlusOneStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'n/a' }),
+      callPrimaryInlomax: async () => ({ state: 'failed', httpStatus: 503, message: 'down' }),
+      checkInlomaxStatus: async () => ({ state: 'failed', httpStatus: 404, message: 'n/a' }),
       callMaskawa: async () => {
         maskawaCalls++;
         return { state: 'pending', httpStatus: 201, providerTxId: 'MK-PEND-1', message: 'processing' };

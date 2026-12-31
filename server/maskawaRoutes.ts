@@ -2,7 +2,7 @@ import type { Express, Request, Response } from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { PlusOneDataRouteDeps } from './plusOneDataRoutes.ts';
+import type { InlomaxDataRouteDeps } from './inlomaxRoutes.ts';
 import {
   type CanonicalNetwork,
   type CustomerPlanRef,
@@ -58,8 +58,8 @@ export interface DataFailoverBridge {
     phone: string;
     isPhoneValid: boolean;
     customerPlan: CustomerPlanRef;
-    callPrimaryPlusOne: () => Promise<ProviderCallOutcome>;
-    checkPlusOneStatus: () => Promise<ProviderCallOutcome>;
+    callPrimaryInlomax: () => Promise<ProviderCallOutcome>;
+    checkInlomaxStatus: () => Promise<ProviderCallOutcome>;
   }) => Promise<FailoverExecutionResult>;
   getConfig: (suToken: string | null) => Promise<FailoverConfig>;
   canAttemptMaskawaFallback: (
@@ -92,9 +92,9 @@ function escapePbFilterLiteral(val: string): string {
 
 function defaultFailoverConfig(): FailoverConfig {
   return {
-    plusonedataEnabled: true,
+    inlomaxEnabled: true,
     maskawaEnabled: true,
-    priority: 'plusonedata_first',
+    priority: 'inlomax_first',
     maskawaTestMode: String(process.env.MASKAWA_TEST_MODE || '').toLowerCase() === 'true',
     maskawaTestScenario: 'success',
     updatedAt: new Date().toISOString(),
@@ -104,10 +104,14 @@ function defaultFailoverConfig(): FailoverConfig {
 
 function normalizeConfig(raw: any): FailoverConfig {
   const def = defaultFailoverConfig();
+  const legacyEnabled =
+    typeof raw?.inlomaxEnabled === 'boolean'
+      ? raw.inlomaxEnabled
+      : raw?.plusonedataEnabled !== false;
   return {
-    plusonedataEnabled: raw?.plusonedataEnabled !== false,
+    inlomaxEnabled: legacyEnabled,
     maskawaEnabled: raw?.maskawaEnabled !== false,
-    priority: raw?.priority === 'maskawa_first' ? 'maskawa_first' : 'plusonedata_first',
+    priority: raw?.priority === 'maskawa_first' ? 'maskawa_first' : 'inlomax_first',
     maskawaTestMode:
       typeof raw?.maskawaTestMode === 'boolean' ? raw.maskawaTestMode : def.maskawaTestMode,
     maskawaTestScenario:
@@ -138,7 +142,7 @@ function writeJsonFile(filePath: string, value: any): void {
 
 export function registerMaskawaRoutes(
   app: Express,
-  deps: PlusOneDataRouteDeps
+  deps: InlomaxDataRouteDeps
 ): DataFailoverBridge {
   const pbBase = deps.pocketbaseUpstream.replace(/\/+$/, '');
   let lastSeenSuToken: string | null = null;
@@ -466,7 +470,7 @@ export function registerMaskawaRoutes(
     return cachedPlans;
   }
 
-  async function loadPlusOneCustomerPlans(suToken: string | null): Promise<CustomerPlanRef[]> {
+  async function loadPrimaryCustomerPlans(suToken: string | null): Promise<CustomerPlanRef[]> {
     const tok = suToken || lastSeenSuToken;
     if (!tok) return [];
     const results: CustomerPlanRef[] = [];
@@ -810,7 +814,7 @@ export function registerMaskawaRoutes(
     return { checked, completed, refunded, stillPending };
   }
 
-  // ==================== FAILOVER BRIDGE EXPORTED TO plusOneDataRoutes.ts ====================
+  // ==================== FAILOVER BRIDGE EXPORTED TO inlomaxRoutes.ts ====================
 
   const bridge: DataFailoverBridge = {
     async getConfig(suToken) {
@@ -845,8 +849,8 @@ export function registerMaskawaRoutes(
       phone,
       isPhoneValid,
       customerPlan,
-      callPrimaryPlusOne,
-      checkPlusOneStatus,
+      callPrimaryInlomax,
+      checkInlomaxStatus,
     }) {
       if (suToken) rememberSuToken(suToken);
       await ensureSchema(suToken);
@@ -871,8 +875,8 @@ export function registerMaskawaRoutes(
         mapping,
         config,
         isPhoneValid,
-        callPrimaryPlusOne,
-        checkPlusOneStatus: checkPlusOneStatus,
+        callPrimaryInlomax,
+        checkInlomaxStatus,
         callMaskawa: (plan) => callMaskawaPurchase(plan, phone, reference, config, suToken),
         checkMaskawaStatus: (txId) => checkMaskawaTxStatus(txId, reference, config, suToken),
       });
@@ -951,16 +955,16 @@ export function registerMaskawaRoutes(
     if (suToken) rememberSuToken(suToken);
     const current = await loadConfig(suToken);
     const next: FailoverConfig = {
-      plusonedataEnabled:
-        typeof req.body?.plusonedataEnabled === 'boolean'
-          ? req.body.plusonedataEnabled
-          : current.plusonedataEnabled,
+      inlomaxEnabled:
+        typeof req.body?.inlomaxEnabled === 'boolean'
+          ? req.body.inlomaxEnabled
+          : current.inlomaxEnabled,
       maskawaEnabled:
         typeof req.body?.maskawaEnabled === 'boolean'
           ? req.body.maskawaEnabled
           : current.maskawaEnabled,
       priority:
-        req.body?.priority === 'maskawa_first' || req.body?.priority === 'plusonedata_first'
+        req.body?.priority === 'maskawa_first' || req.body?.priority === 'inlomax_first'
           ? req.body.priority
           : current.priority,
       maskawaTestMode:
@@ -1334,7 +1338,7 @@ export function registerMaskawaRoutes(
     const suToken = await deps.resolveServerPbSuperuserToken(req, false);
     if (suToken) rememberSuToken(suToken);
     const [customerPlans, maskawaPlans, mappings] = await Promise.all([
-      loadPlusOneCustomerPlans(suToken),
+      loadPrimaryCustomerPlans(suToken),
       loadMaskawaPlans(suToken),
       loadMappings(suToken),
     ]);
@@ -1372,7 +1376,7 @@ export function registerMaskawaRoutes(
     const suToken = await deps.resolveServerPbSuperuserToken(req, false);
     if (suToken) rememberSuToken(suToken);
     const [customerPlans, maskawaPlans, mappings] = await Promise.all([
-      loadPlusOneCustomerPlans(suToken),
+      loadPrimaryCustomerPlans(suToken),
       loadMaskawaPlans(suToken),
       loadMappings(suToken),
     ]);
@@ -1415,7 +1419,7 @@ export function registerMaskawaRoutes(
       return;
     }
     const [customerPlans, maskawaPlans, mappings] = await Promise.all([
-      loadPlusOneCustomerPlans(suToken),
+      loadPrimaryCustomerPlans(suToken),
       loadMaskawaPlans(suToken),
       loadMappings(suToken),
     ]);

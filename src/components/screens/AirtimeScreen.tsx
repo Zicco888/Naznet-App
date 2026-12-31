@@ -13,7 +13,7 @@ import {
   fetchAirtimeDiscountSettings,
   fetchVtuServicesStatus,
   generateVtuReference,
-} from '../../lib/plusOneData';
+} from '../../lib/inlomax';
 
 export const AirtimeScreen: React.FC = () => {
   const { user, goBack, navigateTo, purchaseAirtime } = useApp();

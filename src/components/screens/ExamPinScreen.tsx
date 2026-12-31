@@ -21,7 +21,7 @@ import {
   fetchServerExamPlans,
   fetchVtuServicesStatus,
   generateVtuReference,
-} from '../../lib/plusOneData';
+} from '../../lib/inlomax';
 
 export const ExamPinScreen: React.FC = () => {
   const { user, goBack, navigateTo, purchaseExamPin } = useApp();
@@ -29,9 +29,12 @@ export const ExamPinScreen: React.FC = () => {
   const [examPlans, setExamPlans] = useState<ExamPlanItem[]>(() =>
     EXAM_PROVIDERS.map((p) => ({
       id: p.id,
+      serviceID: p.id,
       code: p.name.split(' ')[0].toUpperCase(),
       name: p.name,
+      exam: p.name,
       description: p.description,
+      amount: p.fee,
       price: p.fee,
       providerCost: p.fee,
     }))
@@ -103,7 +106,7 @@ export const ExamPinScreen: React.FC = () => {
     }
 
     setPendingTransaction({
-      examKey: selectedPlan.id || selectedPlan.code,
+      examKey: selectedPlan.id || selectedPlan.code || selectedPlan.name,
       examLabel: selectedPlan.name,
       quantity,
       amount: totalAmount,
@@ -134,7 +137,7 @@ export const ExamPinScreen: React.FC = () => {
       if (res.success) {
         const pinsList =
           res.pins && res.pins.length > 0
-            ? res.pins
+            ? res.pins.map((p) => ({ pin: p.pin, serial: p.serial || p.serialNo || '' }))
             : res.token
             ? [{ pin: res.token, serial: '' }]
             : [];

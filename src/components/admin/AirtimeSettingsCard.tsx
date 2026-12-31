@@ -6,7 +6,7 @@ import {
   adminFetchAirtimeDiscountSettings,
   adminSaveAirtimeDiscountSettings,
   calculateAirtimePricing,
-} from '../../lib/plusOneData';
+} from '../../lib/inlomax';
 
 interface AirtimeSettingsCardProps {
   canEdit?: boolean;
@@ -118,7 +118,7 @@ export const AirtimeSettingsCard: React.FC<AirtimeSettingsCardProps> = ({
               )}
             </h4>
             <p className="text-[11px] text-slate-400">
-              Set customer airtime discount % per network. Wallet deducts discounted price while PlusOneData delivers full airtime value.
+              Set customer airtime discount % per network. Wallet deducts discounted price while Inlomax delivers full airtime value.
             </p>
           </div>
         </div>
@@ -153,7 +153,7 @@ export const AirtimeSettingsCard: React.FC<AirtimeSettingsCardProps> = ({
             <tr>
               <th className="py-2.5 px-3">Network</th>
               <th className="py-2.5 px-3">Customer Discount %</th>
-              <th className="py-2.5 px-3">Provider Cost (% off PlusOneData)</th>
+              <th className="py-2.5 px-3">Provider Cost (% off Inlomax)</th>
               <th className="py-2.5 px-3">Live ₦500 Preview</th>
             </tr>
           </thead>
@@ -206,7 +206,7 @@ export const AirtimeSettingsCard: React.FC<AirtimeSettingsCardProps> = ({
                         className="w-20 px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-slate-200 font-mono font-bold text-xs focus:outline-none focus:border-purple-400 disabled:opacity-60"
                       />
                       <span className="text-[11px] text-slate-400">
-                        % off from PlusOneData
+                        % off from Inlomax
                       </span>
                     </div>
                   </td>
