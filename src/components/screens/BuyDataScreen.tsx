@@ -394,17 +394,14 @@ export const BuyDataScreen: React.FC = () => {
       if (result.refunded || result.status === 'failed' || result.code === 'INSUFFICIENT_FUNDS') {
         setP1PendingRef(null);
       }
-      // Automatic backend failover already ran on the server; never expose provider names to customers.
-      const rawDetail = String(result.message || 'Purchase failed. Please try again.');
-      const cleanDetail = rawDetail
-        .replace(/inlomax|plusonedata|plusone|maskawasub|maskawa/gi, 'service')
-        .trim();
+      // During testing, surface the provider's own error message (server already redacts all API keys/secrets).
+      const rawDetail = String(result.message || 'Purchase failed. Please try again.').trim();
       if (result.refunded) {
         setP1RefundNotice(
-          `Purchase failed and your wallet was refunded automatically. (${cleanDetail})`
+          `Purchase failed and your wallet was refunded automatically. Provider error: ${rawDetail}`
         );
       } else {
-        setP1ErrorMsg(cleanDetail);
+        setP1ErrorMsg(rawDetail);
       }
     } catch {
       setP1ErrorMsg('Network error. Please tap Buy Data to try again safely.');

@@ -182,6 +182,7 @@ export interface InlomaxApiLogEntry {
   method: 'GET' | 'POST' | 'DELETE';
   endpoint: string;
   fullUrl?: string;
+  environment?: InlomaxEnvironment;
   reference: string;
   userId?: string;
   userName?: string;
@@ -253,6 +254,7 @@ const INLOMAX_WEBHOOK_SECRET_NAME = 'INLOMAX_WEBHOOK_SECRET';
 
 const LOCAL_API_KEY_VAULT_PATH = path.resolve(process.cwd(), '.env.inlomax.vault');
 const LOCAL_WEBHOOK_VAULT_PATH = path.resolve(process.cwd(), '.env.inlomax-webhook.vault');
+const LOCAL_CONFIG_PATH = path.resolve(process.cwd(), '.naznet-inlomax-config.json');
 const LOCAL_SERVICES_PATH = path.resolve(process.cwd(), '.naznet-inlomax-services.json');
 const LOCAL_MAPPINGS_PATH = path.resolve(process.cwd(), '.naznet-inlomax-mappings.json');
 const LOCAL_PLANS_BACKUP_PATH = path.resolve(process.cwd(), '.naznet-plans-cache.json');
@@ -927,16 +929,27 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
   async function resolveInlomaxApiKey(
     suToken: string | null
   ): Promise<{ key: string; source: 'admin_vault' | 'env' | 'none'; masked: string }> {
+    const tok = suToken || lastSeenSuToken;
     if (apiKeyCache === undefined) {
       const fromLocal = readLocalEncryptedSecret(LOCAL_API_KEY_VAULT_PATH);
       if (fromLocal) {
         apiKeyCache = fromLocal;
-      } else if (suToken || lastSeenSuToken) {
-        apiKeyCache = (await readPbSecret(INLOMAX_API_KEY_NAME, suToken)) || null;
+      } else if (tok) {
+        const fromPb = await readPbSecret(INLOMAX_API_KEY_NAME, tok);
+        if (fromPb) {
+          apiKeyCache = fromPb;
+          // Mirror PB secret into AES-256-GCM local vault so future restarts resolve without admin warmup
+          writeLocalEncryptedSecret(LOCAL_API_KEY_VAULT_PATH, INLOMAX_API_KEY_NAME, fromPb);
+        } else {
+          apiKeyCache = null;
+        }
       }
-    } else if (apiKeyCache === null && (suToken || lastSeenSuToken)) {
-      const fromPb = await readPbSecret(INLOMAX_API_KEY_NAME, suToken);
-      if (fromPb) apiKeyCache = fromPb;
+    } else if (apiKeyCache === null && tok) {
+      const fromPb = await readPbSecret(INLOMAX_API_KEY_NAME, tok);
+      if (fromPb) {
+        apiKeyCache = fromPb;
+        writeLocalEncryptedSecret(LOCAL_API_KEY_VAULT_PATH, INLOMAX_API_KEY_NAME, fromPb);
+      }
     }
     if (apiKeyCache) {
       return { key: apiKeyCache, source: 'admin_vault', masked: maskApiKeyLast4(apiKeyCache) };
@@ -951,16 +964,26 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
   async function resolveInlomaxWebhookSecret(
     suToken: string | null
   ): Promise<{ secret: string; source: 'admin_vault' | 'env' | 'none'; masked: string }> {
+    const tok = suToken || lastSeenSuToken;
     if (webhookSecretCache === undefined) {
       const fromLocal = readLocalEncryptedSecret(LOCAL_WEBHOOK_VAULT_PATH);
       if (fromLocal) {
         webhookSecretCache = fromLocal;
-      } else if (suToken || lastSeenSuToken) {
-        webhookSecretCache = (await readPbSecret(INLOMAX_WEBHOOK_SECRET_NAME, suToken)) || null;
+      } else if (tok) {
+        const fromPb = await readPbSecret(INLOMAX_WEBHOOK_SECRET_NAME, tok);
+        if (fromPb) {
+          webhookSecretCache = fromPb;
+          writeLocalEncryptedSecret(LOCAL_WEBHOOK_VAULT_PATH, INLOMAX_WEBHOOK_SECRET_NAME, fromPb);
+        } else {
+          webhookSecretCache = null;
+        }
       }
-    } else if (webhookSecretCache === null && (suToken || lastSeenSuToken)) {
-      const fromPb = await readPbSecret(INLOMAX_WEBHOOK_SECRET_NAME, suToken);
-      if (fromPb) webhookSecretCache = fromPb;
+    } else if (webhookSecretCache === null && tok) {
+      const fromPb = await readPbSecret(INLOMAX_WEBHOOK_SECRET_NAME, tok);
+      if (fromPb) {
+        webhookSecretCache = fromPb;
+        writeLocalEncryptedSecret(LOCAL_WEBHOOK_VAULT_PATH, INLOMAX_WEBHOOK_SECRET_NAME, fromPb);
+      }
     }
     if (webhookSecretCache) {
       return {
@@ -1011,7 +1034,7 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
     const defaultCfg: InlomaxProviderConfig = {
       activeProvider: 'inlomax',
       backupProvider: 'manual',
-      environment: normalizeEnvironment(process.env.INLOMAX_ENVIRONMENT || 'live'),
+      environment: normalizeEnvironment(process.env.INLOMAX_ENVIRONMENT || 'sandbox'),
       markupMode: 'fixed',
       markupPercent: 0,
       markupFixed: 50,
@@ -1019,12 +1042,22 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
       lastSyncedAt: null,
       lastSyncedCount: 0,
       lastSyncError: null,
-      updatedAt: new Date().toISOString(),
+      updatedAt: new Date(0).toISOString(),
       updatedBy: 'default',
       planMappings: mappings,
     };
-    const v = await readPbSetting(INLOMAX_CONFIG_KEY, suToken);
-    if (v && typeof v === 'object') {
+    const fromDisk = readJsonFile<any | null>(LOCAL_CONFIG_PATH, null);
+    const fromPb = await readPbSetting(INLOMAX_CONFIG_KEY, suToken);
+
+    const diskMs = fromDisk?.updatedAt ? Date.parse(String(fromDisk.updatedAt)) || 0 : 0;
+    const pbMs = fromPb?.updatedAt ? Date.parse(String(fromPb.updatedAt)) || 0 : 0;
+    const v = fromPb && typeof fromPb === 'object' && (!fromDisk || pbMs >= diskMs)
+      ? fromPb
+      : fromDisk && typeof fromDisk === 'object'
+      ? fromDisk
+      : null;
+
+    if (v) {
       configCache = {
         activeProvider: v.activeProvider === 'manual' ? 'manual' : 'inlomax',
         backupProvider: 'manual',
@@ -1045,6 +1078,14 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         updatedBy: String(v.updatedBy || 'Admin'),
         planMappings: mappings,
       };
+      // Sync local disk copy so restarts retain the latest environment & settings
+      if (v === fromPb) {
+        const { planMappings: _pm, ...compact } = configCache;
+        writeJsonFile(LOCAL_CONFIG_PATH, compact);
+      } else if (fromDisk && (suToken || lastSeenSuToken) && diskMs > pbMs) {
+        const { planMappings: _pm, ...compact } = configCache;
+        void writePbSetting(INLOMAX_CONFIG_KEY, compact, suToken, configCache.updatedBy);
+      }
       return configCache;
     }
     configCache = defaultCfg;
@@ -1076,6 +1117,7 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
       updatedAt: next.updatedAt,
       updatedBy: next.updatedBy,
     };
+    writeJsonFile(LOCAL_CONFIG_PATH, compact);
     await writePbSetting(INLOMAX_CONFIG_KEY, compact, suToken, next.updatedBy);
     return next;
   }
@@ -1272,6 +1314,7 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
           method: params.method,
           endpoint: `/${cleanEp}`,
           fullUrl: url,
+          environment: cfg.environment,
           reference: params.reference,
           ...params.logMeta,
           request: params.body || null,
@@ -1314,7 +1357,10 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         res.ok && String(data?.status || '').trim().toLowerCase() === 'success';
       const errMsg = apiOk
         ? undefined
-        : String(data?.message || data?.error || `HTTP ${res.status}`).trim();
+        : redactText(
+            String(data?.message || data?.error || (rawText ? rawText.slice(0, 300) : '') || `HTTP ${res.status}`).trim(),
+            secrets
+          );
 
       await recordLog(
         {
@@ -1322,6 +1368,7 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
           method: params.method,
           endpoint: `/${cleanEp}`,
           fullUrl: url,
+          environment: cfg.environment,
           reference: params.reference,
           ...params.logMeta,
           request: params.body || null,
@@ -1354,6 +1401,7 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
           method: params.method,
           endpoint: `/${cleanEp}`,
           fullUrl: url,
+          environment: cfg.environment,
           reference: params.reference,
           ...params.logMeta,
           request: params.body || null,
@@ -3144,13 +3192,60 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
       };
 
       if (config.activeProvider === 'inlomax') {
+        const targetUrl = `${getInlomaxBaseUrl(config.environment)}/data`;
         if (!keyInfo.key) {
+          const hasPbAdminEnv = Boolean(
+            (process.env.PB_ADMIN_EMAIL || process.env.POCKETBASE_ADMIN_EMAIL || '').trim() &&
+              (process.env.PB_ADMIN_PASSWORD || process.env.POCKETBASE_ADMIN_PASSWORD || '').trim()
+          );
+          const missingKeyError =
+            'Inlomax API key is not configured or could not be loaded on the server (missing env INLOMAX_API_KEY, missing encrypted local vault, and no server PB_ADMIN_EMAIL/PB_ADMIN_PASSWORD credentials).';
+          await recordLog(
+            {
+              action: 'buy_data',
+              method: 'POST',
+              endpoint: '/data',
+              fullUrl: targetUrl,
+              environment: config.environment,
+              reference,
+              userId: authUser.id,
+              userName: authUser.name || authUser.phone || authUser.email,
+              phoneRaw,
+              phoneSent: phone,
+              planName: `${network} ${planSize} (${planType} · ${planValidity})`,
+              planIdSent: livePlan.id,
+              variationIdSent: serviceID,
+              networkSent: network,
+              dataTypeSent: planType,
+              amountSent: sellingPrice,
+              providerCost: buyPrice,
+              request: {
+                serviceID,
+                mobileNumber: phone,
+                'request-id': reference,
+              },
+              responseStatus: 503,
+              response: {
+                error: 'INLOMAX_API_KEY_MISSING',
+                keySource: keyInfo.source,
+                environment: config.environment,
+                serverHasPbAdminEnv: hasPbAdminEnv,
+                localVaultExists: fs.existsSync(LOCAL_API_KEY_VAULT_PATH),
+              },
+              rawResponse: JSON.stringify({ error: missingKeyError }),
+              durationMs: 0,
+              ok: false,
+              error: missingKeyError,
+            },
+            suToken
+          );
           if (await canFallbackToMaskawa()) {
-            prePrimarySkipReason = 'Inlomax API key not configured';
+            prePrimarySkipReason = missingKeyError;
           } else {
             res.status(503).json({
               success: false,
-              message: 'Service temporarily unavailable. Please try again shortly.',
+              environment: config.environment,
+              message: `${missingKeyError} Re-save your Inlomax API key in Admin > Pricing Management or configure server environment variables.`,
             });
             return;
           }
@@ -3160,14 +3255,20 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
             {
               action: 'unmapped_plan_blocked',
               method: 'POST',
-              endpoint: 'data',
+              endpoint: '/data',
+              fullUrl: targetUrl,
+              environment: config.environment,
               reference,
               userId: authUser.id,
               userName: authUser.name || authUser.phone || authUser.email,
+              phoneRaw,
+              phoneSent: phone,
               planName: `${network} ${planSize} (${planType} · ${planValidity})`,
               planIdSent: livePlan.id,
               networkSent: network,
               dataTypeSent: planType,
+              amountSent: sellingPrice,
+              providerCost: buyPrice,
               request: null,
               responseStatus: 400,
               response: null,
@@ -3180,7 +3281,8 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
           res.status(400).json({
             success: false,
             code: 'UNMAPPED_SERVICE_ID',
-            message: 'This plan is temporarily unavailable. Please try another plan.',
+            environment: config.environment,
+            message: `Blocked: "${network} ${planSize} (${planType})" has no Inlomax Service ID mapped.`,
           });
           return;
         } else {
@@ -3193,15 +3295,21 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
                 {
                   action: 'unmapped_plan_blocked',
                   method: 'POST',
-                  endpoint: 'data',
+                  endpoint: '/data',
+                  fullUrl: targetUrl,
+                  environment: config.environment,
                   reference,
                   userId: authUser.id,
                   userName: authUser.name || authUser.phone || authUser.email,
+                  phoneRaw,
+                  phoneSent: phone,
                   planName: `${network} ${planSize} (${planType} · ${planValidity})`,
                   planIdSent: livePlan.id,
                   variationIdSent: serviceID,
                   networkSent: network,
                   dataTypeSent: planType,
+                  amountSent: sellingPrice,
+                  providerCost: buyPrice,
                   request: null,
                   responseStatus: 400,
                   response: null,
@@ -3214,7 +3322,8 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
               res.status(400).json({
                 success: false,
                 code: 'INVALID_SERVICE_ID',
-                message: 'This plan is temporarily unavailable. Please try another plan.',
+                environment: config.environment,
+                message: `Blocked: Inlomax Service ID "${serviceID}" does not exist in the synced catalog.`,
               });
               return;
             }
@@ -3326,13 +3435,17 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
       };
       let lastInlomaxResponse: any = null;
       let lastInlomaxRef: string | undefined;
+      let lastInlomaxRawError = '';
+      const whInfoForRedact = await resolveInlomaxWebhookSecret(suToken);
+      const secretsToRedact = [keyInfo.key, whInfoForRedact.secret].filter(Boolean);
 
       const callPrimaryInlomax = async (): Promise<ProviderCallOutcome> => {
         if (prePrimarySkipReason) {
+          lastInlomaxRawError = redactText(prePrimarySkipReason, secretsToRedact);
           return {
             state: 'failed',
             httpStatus: 503,
-            message: prePrimarySkipReason,
+            message: lastInlomaxRawError,
             lowBalance: isProviderLowBalanceError(prePrimarySkipReason),
           };
         }
@@ -3360,6 +3473,18 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         lastInlomaxResponse = pRes.data;
         const out = interpretInlomaxOutcome(pRes.status, pRes.data, pRes.error);
         if (out.providerRef) lastInlomaxRef = out.providerRef;
+        if (out.state !== 'success') {
+          lastInlomaxRawError = redactText(
+            String(
+              pRes.data?.message ||
+                pRes.data?.error ||
+                out.message ||
+                pRes.error ||
+                (pRes.rawText ? pRes.rawText.slice(0, 300) : '')
+            ).trim(),
+            secretsToRedact
+          );
+        }
         // CRITICAL: On timeout/no response return 'pending' — NEVER refund or retry automatically!
         if (out.state === 'timeout') {
           return {
@@ -3498,12 +3623,20 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         }
 
         // Confirmed failure -> auto-refund wallet ONCE
+        // During testing, expose Inlomax's own raw message (redacting only API keys/secrets)
+        const rawErrorForUser = redactText(
+          String(lastInlomaxRawError || fo.primaryFailureReason || fo.customerMessage || '').trim(),
+          secretsToRedact
+        );
         const restoredBalance = await refundWalletOnce({
           txId,
           userId: authUser.id,
           preDebitBalance,
-          details: `${network} ${planSize} (${planType}) to ${phone} | Ref: ${reference} | FAILED & REFUNDED: ${scrubProviderNames(fo.customerMessage).slice(0, 200)}`,
-          metadata: txMeta,
+          details: `${network} ${planSize} (${planType}) to ${phone} | Ref: ${reference} | FAILED & REFUNDED: ${rawErrorForUser.slice(0, 200)}`,
+          metadata: {
+            ...txMeta,
+            status_message: rawErrorForUser,
+          },
           suToken,
           userToken: authUser.token,
           pbHeaders,
@@ -3512,10 +3645,12 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
           success: false,
           status: 'failed',
           refunded: true,
+          environment: config.environment,
+          providerError: rawErrorForUser || undefined,
           reference,
           transactionId: txId,
           newBalance: restoredBalance,
-          message: scrubProviderNames(fo.customerMessage) || 'Purchase failed. Your wallet has been refunded.',
+          message: rawErrorForUser || 'Purchase failed. Your wallet has been refunded.',
         });
         return;
       }
@@ -3600,12 +3735,19 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         return;
       }
 
+      const directRawError = redactText(
+        String(lastInlomaxRawError || directOut.message || '').trim(),
+        secretsToRedact
+      );
       const restored = await refundWalletOnce({
         txId,
         userId: authUser.id,
         preDebitBalance,
-        details: `${network} ${planSize} (${planType}) to ${phone} | Ref: ${reference} | FAILED & REFUNDED: ${scrubProviderNames(directOut.message).slice(0, 200)}`,
-        metadata: txMeta,
+        details: `${network} ${planSize} (${planType}) to ${phone} | Ref: ${reference} | FAILED & REFUNDED: ${directRawError.slice(0, 200)}`,
+        metadata: {
+          ...txMeta,
+          status_message: directRawError,
+        },
         suToken,
         userToken: authUser.token,
         pbHeaders,
@@ -3614,15 +3756,17 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         success: false,
         status: 'failed',
         refunded: true,
+        environment: config.environment,
+        providerError: directRawError || undefined,
         reference,
         transactionId: txId,
         newBalance: restored,
-        message: scrubProviderNames(directOut.message) || 'Purchase failed. Your wallet has been refunded.',
+        message: directRawError || 'Purchase failed. Your wallet has been refunded.',
       });
     } catch (err: any) {
       res.status(500).json({
         success: false,
-        message: scrubProviderNames(err?.message || 'Unable to process data purchase.'),
+        message: redactText(String(err?.message || 'Unable to process data purchase.'), []),
       });
     } finally {
       if (lockRef) inFlightReferences.delete(lockRef);

@@ -1,0 +1,13 @@
+{
+  "activeProvider": "inlomax",
+  "backupProvider": "manual",
+  "environment": "sandbox",
+  "markupMode": "fixed",
+  "markupPercent": 0,
+  "markupFixed": 50,
+  "liveSynced": true,
+  "lastSyncedCount": 189,
+  "lastSyncError": null,
+  "updatedAt": "2026-12-31T09:05:00.000Z",
+  "updatedBy": "Admin (Sandbox Testing)"
+}

@@ -259,9 +259,29 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
       const detail = (e as CustomEvent<InlomaxBalanceResponse>).detail;
       if (detail) setInlomaxDashBal(detail);
     };
+    const handleEnvUpdate = (e: Event) => {
+      const env = (e as CustomEvent<'live' | 'sandbox'>).detail;
+      if (env === 'sandbox' || env === 'live') {
+        setInlomaxDashBal((prev) =>
+          prev
+            ? { ...prev, environment: env }
+            : {
+                success: false,
+                configured: false,
+                source: 'none',
+                maskedKey: '',
+                online: false,
+                balance: null,
+                environment: env,
+              }
+        );
+      }
+    };
     window.addEventListener('naznet_inlomax_balance_updated', handleBalUpdate);
+    window.addEventListener('naznet_inlomax_env_updated', handleEnvUpdate);
     return () => {
       window.removeEventListener('naznet_inlomax_balance_updated', handleBalUpdate);
+      window.removeEventListener('naznet_inlomax_env_updated', handleEnvUpdate);
     };
   }, [hasAdminAccess, refreshInlomaxDashBalance]);
 
@@ -2827,6 +2847,20 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
               >
                 Role: {getRoleDisplayName(currentStaff.role)}
               </span>
+              {inlomaxDashBal?.environment && (
+                <button
+                  type="button"
+                  onClick={() => setActiveNav('Pricing Management')}
+                  className={`text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border cursor-pointer transition ${
+                    inlomaxDashBal.environment === 'sandbox'
+                      ? 'bg-amber-500/20 text-amber-200 border-amber-500/50 hover:bg-amber-500/30'
+                      : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
+                  }`}
+                  title="Active Inlomax API environment — click to manage in Pricing Management"
+                >
+                  Inlomax: {inlomaxDashBal.environment === 'sandbox' ? 'SANDBOX' : 'LIVE'}
+                </button>
+              )}
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
               {currentStaff.role === 'finance' && 'Finance Module: Wallets, Transactions, Airtime Sales, Deposits & Reports.'}

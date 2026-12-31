@@ -234,6 +234,7 @@ export interface InlomaxApiLogEntry {
   method: 'GET' | 'POST' | 'DELETE';
   endpoint: string;
   fullUrl?: string;
+  environment?: InlomaxEnvironment;
   reference: string;
   userId?: string;
   userName?: string;
@@ -277,6 +278,8 @@ export interface BuyDataApiResult {
   newBalance?: number;
   message: string;
   code?: string;
+  environment?: InlomaxEnvironment;
+  providerError?: string;
 }
 
 export interface DataStatusResult {
@@ -520,6 +523,8 @@ export async function executeServerBuyData(params: {
       newBalance: data?.newBalance,
       message: String(data?.message || (status === 'success' ? 'Data delivered!' : 'Request failed.')),
       code: data?.code,
+      environment: data?.environment,
+      providerError: data?.providerError,
     };
   } catch (err: any) {
     return {

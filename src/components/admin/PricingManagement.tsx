@@ -276,7 +276,9 @@ export const PricingManagement: React.FC<PricingManagementProps> = ({
       ]);
       if (cfgRes.success && cfgRes.config) {
         setProviderConfig(cfgRes.config);
-        setEnvironment(cfgRes.config.environment || 'live');
+        const cfgEnv = cfgRes.config.environment || 'sandbox';
+        setEnvironment(cfgEnv);
+        window.dispatchEvent(new CustomEvent('naznet_inlomax_env_updated', { detail: cfgEnv }));
         setMarkupMode(cfgRes.config.markupMode || 'fixed');
         setMarkupPercent(String(cfgRes.config.markupPercent ?? 0));
         setMarkupFixed(String(cfgRes.config.markupFixed ?? 50));
@@ -357,6 +359,7 @@ export const PricingManagement: React.FC<PricingManagementProps> = ({
     const res = await adminUpdateInlomaxConfig({ environment: nextEnv });
     if (res.success && res.config) {
       setProviderConfig(res.config);
+      window.dispatchEvent(new CustomEvent('naznet_inlomax_env_updated', { detail: nextEnv }));
       showToast(
         `Switched Inlomax to ${nextEnv === 'sandbox' ? 'Sandbox (https://inlomax.com/sandbox)' : 'Live (https://inlomax.com/api)'}`
       );
@@ -848,6 +851,12 @@ export const PricingManagement: React.FC<PricingManagementProps> = ({
               Base URL: <span className="font-mono text-purple-200">{activeBaseUrl}</span> • Auth:{' '}
               <span className="font-mono text-slate-200">Authorization: Token &lt;API_KEY&gt;</span>
             </p>
+            {environment === 'sandbox' && (
+              <p className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/40 text-[11px] font-bold text-amber-200">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>SANDBOX MODE ACTIVE — All purchases route to https://inlomax.com/sandbox for safe testing. Switch to Live when ready.</span>
+              </p>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button

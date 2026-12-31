@@ -142,9 +142,10 @@ export const ApiLogsPanel: React.FC<ApiLogsPanelProps> = ({ showToast }) => {
           >
             <option value="all">All Actions</option>
             <option value="buy_data">Data Purchases (buy_data)</option>
-            <option value="test_buy">Admin Test Buys (test_buy)</option>
-            <option value="sync_plans">Plan Syncs (sync_plans)</option>
+            <option value="unmapped_plan_blocked">Blocked / Unmapped Plans</option>
+            <option value="sync_services">Service Syncs (sync_services)</option>
             <option value="get_balance">Balance Checks (get_balance)</option>
+            <option value="save_key">Key &amp; Env Updates (save_key)</option>
           </select>
           <select
             value={statusFilter}
@@ -216,6 +217,17 @@ export const ApiLogsPanel: React.FC<ApiLogsPanelProps> = ({ showToast }) => {
                     <span className="px-2 py-0.5 rounded bg-slate-800 text-[10px] font-mono font-bold text-purple-300 uppercase">
                       {log.action}
                     </span>
+                    {log.environment && (
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-black uppercase border ${
+                          log.environment === 'sandbox'
+                            ? 'bg-amber-500/20 text-amber-200 border-amber-500/40'
+                            : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                        }`}
+                      >
+                        {log.environment}
+                      </span>
+                    )}
                     <span className="text-xs font-mono font-bold text-white">{log.reference}</span>
                     <span className="text-[11px] font-mono text-slate-400">
                       {new Date(log.timestamp).toLocaleString()} • {log.durationMs}ms
@@ -240,6 +252,13 @@ export const ApiLogsPanel: React.FC<ApiLogsPanelProps> = ({ showToast }) => {
                     </button>
                   </div>
                 </div>
+
+                {log.fullUrl && (
+                  <div className="px-3 py-1.5 rounded-xl bg-slate-950/90 border border-slate-800/80 text-[11px] font-mono text-sky-300 break-all">
+                    <span className="text-slate-500 font-bold mr-2">{log.method}</span>
+                    {log.fullUrl}
+                  </div>
+                )}
 
                 {/* Structured Purchase Metadata Grid */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-[11px]">
