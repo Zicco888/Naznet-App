@@ -175,6 +175,7 @@ export interface InlomaxApiLogEntry {
     | 'verify_smartcard'
     | 'buy_cable'
     | 'buy_exam_pin'
+    | 'auto_refund'
     | 'webhook'
     | 'save_key'
     | 'delete_plan'
@@ -265,6 +266,8 @@ const LOCAL_AIRTIME_SETTINGS_PATH = path.resolve(process.cwd(), '.naznet-airtime
 
 const PLANS_DB_CACHE_TTL_MS = 30 * 1000;
 const PROVIDER_TIMEOUT_MS = 30000;
+const PENDING_AUTO_REFUND_MS = 5 * 60 * 1000; // 5 minutes
+const PENDING_SWEEP_INTERVAL_MS = 60 * 1000; // Check every 60s
 const MAX_IN_MEMORY_LOGS = 250;
 const LOW_PROVIDER_BALANCE_BANNER_THRESHOLD = 5000;
 
@@ -496,8 +499,8 @@ function writeLocalEncryptedSecret(filePath: string, keyName: string, secretValu
       updatedAt: new Date().toISOString(),
     });
     fs.writeFileSync(filePath, payload, { encoding: 'utf8', mode: 0o600 });
-  } catch {
-    // Non-fatal
+  } catch (err: any) {
+    console.warn(`[inlomax] Failed writing encrypted vault ${path.basename(filePath)}:`, err?.message || err);
   }
 }
 
@@ -729,14 +732,64 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
     MAX_IN_MEMORY_LOGS
   );
 
+  let bgSuTokenCache: { token: string; fetchedAt: number } | null = null;
+  let bgSuTokenInFlight: Promise<string | null> | null = null;
+  const BG_SU_TOKEN_TTL_MS = 30 * 60 * 1000;
+
+  function hasServerPbAdminEnv(): boolean {
+    const email = (process.env.PB_ADMIN_EMAIL || process.env.POCKETBASE_ADMIN_EMAIL || '').trim();
+    const pass = (process.env.PB_ADMIN_PASSWORD || process.env.POCKETBASE_ADMIN_PASSWORD || '').trim();
+    return Boolean(email && pass);
+  }
+
   function rememberSuToken(tok: string | null) {
     if (tok && tok.length > 20) lastSeenSuToken = tok;
+  }
+
+  async function resolveBackgroundSuToken(): Promise<string | null> {
+    const email = (process.env.PB_ADMIN_EMAIL || process.env.POCKETBASE_ADMIN_EMAIL || '').trim();
+    const password = (process.env.PB_ADMIN_PASSWORD || process.env.POCKETBASE_ADMIN_PASSWORD || '').trim();
+    if (email && password) {
+      if (bgSuTokenCache && Date.now() - bgSuTokenCache.fetchedAt < BG_SU_TOKEN_TTL_MS) {
+        return bgSuTokenCache.token;
+      }
+      if (!bgSuTokenInFlight) {
+        bgSuTokenInFlight = (async () => {
+          for (const ep of ['/api/collections/_superusers/auth-with-password', '/api/admins/auth-with-password']) {
+            try {
+              const authRes = await fetch(`${pbBase}${ep}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                body: JSON.stringify({ identity: email, password }),
+              });
+              if (authRes.ok) {
+                const authData = (await authRes.json()) as any;
+                if (authData?.token) {
+                  const tok = String(authData.token);
+                  bgSuTokenCache = { token: tok, fetchedAt: Date.now() };
+                  rememberSuToken(tok);
+                  return tok;
+                }
+              }
+            } catch {
+              // try next endpoint
+            }
+          }
+          return null;
+        })().finally(() => {
+          bgSuTokenInFlight = null;
+        });
+      }
+      const fromEnv = await bgSuTokenInFlight;
+      if (fromEnv) return fromEnv;
+    }
+    return lastSeenSuToken;
   }
 
   // ==================== POCKETBASE SETTINGS HELPERS ====================
 
   async function readPbSetting(key: string, suToken: string | null): Promise<any | null> {
-    const tok = suToken || lastSeenSuToken;
+    const tok = suToken || (await resolveBackgroundSuToken());
     if (!tok) return null;
     try {
       const filter = encodeURIComponent(`settingKey="${escapePbFilterLiteral(key)}"`);
@@ -929,7 +982,7 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
   async function resolveInlomaxApiKey(
     suToken: string | null
   ): Promise<{ key: string; source: 'admin_vault' | 'env' | 'none'; masked: string }> {
-    const tok = suToken || lastSeenSuToken;
+    const tok = suToken || (await resolveBackgroundSuToken());
     if (apiKeyCache === undefined) {
       const fromLocal = readLocalEncryptedSecret(LOCAL_API_KEY_VAULT_PATH);
       if (fromLocal) {
@@ -964,7 +1017,7 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
   async function resolveInlomaxWebhookSecret(
     suToken: string | null
   ): Promise<{ secret: string; source: 'admin_vault' | 'env' | 'none'; masked: string }> {
-    const tok = suToken || lastSeenSuToken;
+    const tok = suToken || (await resolveBackgroundSuToken());
     if (webhookSecretCache === undefined) {
       const fromLocal = readLocalEncryptedSecret(LOCAL_WEBHOOK_VAULT_PATH);
       if (fromLocal) {
@@ -1307,7 +1360,8 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
     const secrets = [resolvedKey.key, whInfo.secret].filter(Boolean);
 
     if (!resolvedKey.key) {
-      const msg = 'Inlomax API key is not configured on the server.';
+      const msg =
+        'Inlomax API key is not configured or could not be loaded on the server (missing env INLOMAX_API_KEY, missing encrypted local vault, and no server PB_ADMIN_EMAIL/PB_ADMIN_PASSWORD credentials).';
       await recordLog(
         {
           action: params.action,
@@ -1318,15 +1372,23 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
           reference: params.reference,
           ...params.logMeta,
           request: params.body || null,
-          responseStatus: null,
-          response: null,
+          responseStatus: 503,
+          response: {
+            error: 'INLOMAX_API_KEY_MISSING',
+            keySource: resolvedKey.source,
+            environment: cfg.environment,
+            serverHasPbAdminEnv: hasServerPbAdminEnv(),
+            localVaultExists: fs.existsSync(LOCAL_API_KEY_VAULT_PATH),
+          },
+          rawResponse: JSON.stringify({ error: msg }),
           durationMs: Date.now() - start,
           ok: false,
           error: msg,
         },
         params.suToken
       );
-      return { ok: false, status: null, data: null, rawText: '', error: msg };
+      // IMPORTANT: Return status 503 (NOT null) so interpretInlomaxOutcome treats missing key as immediate failure, never timeout/pending!
+      return { ok: false, status: 503, data: { status: 'error', message: msg }, rawText: '', error: msg };
     }
 
     const controller = new AbortController();
@@ -1707,6 +1769,178 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
 
     return restored;
   }
+
+  async function ensureInlomaxReadyBeforeDebit(params: {
+    action: InlomaxApiLogEntry['action'];
+    endpoint: string;
+    reference: string;
+    suToken: string | null;
+    logMeta: Partial<InlomaxApiLogEntry>;
+    requestPayload: Record<string, any> | null;
+  }): Promise<
+    | { ok: true; keyInfo: { key: string; source: 'admin_vault' | 'env' | 'none'; masked: string }; config: InlomaxProviderConfig }
+    | { ok: false; error: string; config: InlomaxProviderConfig; keySource: 'admin_vault' | 'env' | 'none' }
+  > {
+    const effSu = params.suToken || (await resolveBackgroundSuToken());
+    const config = await loadProviderConfig(effSu);
+    const keyInfo = await resolveInlomaxApiKey(effSu);
+    if (keyInfo.key) {
+      return { ok: true, keyInfo, config };
+    }
+    const cleanEp = String(params.endpoint || '').replace(/^\/+/, '');
+    const targetUrl = `${getInlomaxBaseUrl(config.environment)}/${cleanEp}`;
+    const missingKeyError =
+      'Inlomax API key is not configured or could not be loaded on the server (missing env INLOMAX_API_KEY, missing encrypted local vault, and no server PB_ADMIN_EMAIL/PB_ADMIN_PASSWORD credentials).';
+    await recordLog(
+      {
+        action: params.action,
+        method: 'POST',
+        endpoint: `/${cleanEp}`,
+        fullUrl: targetUrl,
+        environment: config.environment,
+        reference: params.reference,
+        ...params.logMeta,
+        request: params.requestPayload,
+        responseStatus: 503,
+        response: {
+          error: 'INLOMAX_API_KEY_MISSING',
+          blockedBeforeDebit: true,
+          keySource: keyInfo.source,
+          environment: config.environment,
+          serverHasPbAdminEnv: hasServerPbAdminEnv(),
+          localVaultExists: fs.existsSync(LOCAL_API_KEY_VAULT_PATH),
+        },
+        rawResponse: JSON.stringify({ error: missingKeyError, blockedBeforeDebit: true }),
+        durationMs: 0,
+        ok: false,
+        error: missingKeyError,
+      },
+      effSu
+    );
+    return { ok: false, error: missingKeyError, config, keySource: keyInfo.source };
+  }
+
+  let isSweepingPending = false;
+  async function sweepStalePendingVtuTransactions(): Promise<number> {
+    if (isSweepingPending) return 0;
+    isSweepingPending = true;
+    let refundedCount = 0;
+    try {
+      const suToken = await resolveBackgroundSuToken();
+      const pbHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      };
+      if (suToken) pbHeaders.Authorization = `Bearer ${suToken}`;
+
+      const filter = encodeURIComponent(
+        'status="pending" && (type="data" || type="airtime" || type="cable" || type="electricity" || type="exam_pin" || receipt_type="vtu")'
+      );
+      const listRes = await fetch(
+        `${pbBase}/api/collections/transactions/records?perPage=50&sort=created&filter=${filter}`,
+        { method: 'GET', headers: pbHeaders }
+      );
+      if (!listRes.ok) return 0;
+      const listData = (await listRes.json()) as any;
+      const items = Array.isArray(listData?.items) ? listData.items : [];
+      const now = Date.now();
+
+      for (const tx of items) {
+        const ref = String(tx?.reference || '').trim();
+        if (!ref || !tx?.id || !tx?.user_id) continue;
+        if (inFlightReferences.has(ref)) continue;
+        if (tx?.metadata?.refunded === true) continue;
+
+        const createdRaw = String(tx.created_at || tx.created || '').trim();
+        const createdMs = createdRaw ? Date.parse(createdRaw) : NaN;
+        if (!Number.isFinite(createdMs)) continue;
+        const ageMs = now - createdMs;
+        if (ageMs < PENDING_AUTO_REFUND_MS) continue;
+
+        const meta = tx.metadata && typeof tx.metadata === 'object' ? tx.metadata : {};
+        const preDebitBalance =
+          Number.isFinite(Number(meta.wallet_balance_before)) && Number(meta.wallet_balance_before) > 0
+            ? roundNaira(Number(meta.wallet_balance_before))
+            : 0;
+        const reason = 'Order stayed pending beyond 5 minutes without provider confirmation. Wallet auto-refunded.';
+        const details = `${String(tx.details || ref).replace(/\s*\[PENDING\]\s*/gi, '').trim()} | FAILED & AUTO-REFUNDED (>5m pending timeout)`;
+
+        await fetch(`${pbBase}/api/collections/transactions/records/${encodeURIComponent(tx.id)}`, {
+          method: 'PATCH',
+          headers: pbHeaders,
+          body: JSON.stringify({
+            status: 'failed',
+            profit: 0,
+            provider_cost: 0,
+            details,
+            metadata: {
+              ...meta,
+              refunded: true,
+              auto_refunded_at: new Date().toISOString(),
+              status_message: reason,
+              wallet_balance_after: preDebitBalance || meta.wallet_balance_after,
+            },
+          }),
+        }).catch(() => undefined);
+
+        if (suToken) {
+          const afterCalc = await deps.getServerUserMainBalance(tx.user_id, suToken);
+          const restored = preDebitBalance > afterCalc.balance ? preDebitBalance : roundNaira(afterCalc.balance);
+          await fetch(`${pbBase}/api/collections/users/records/${encodeURIComponent(tx.user_id)}`, {
+            method: 'PATCH',
+            headers: pbHeaders,
+            body: JSON.stringify({ wallet_balance: restored }),
+          }).catch(() => undefined);
+        }
+
+        await recordLog(
+          {
+            action: 'auto_refund',
+            method: 'POST',
+            endpoint: '/api/data/auto-refund',
+            reference: ref,
+            userId: String(tx.user_id),
+            phoneSent: String(tx.phone || ''),
+            planName: String(tx.plan || tx.service || ''),
+            amountSent: Number(tx.amount) || 0,
+            request: { txId: tx.id, ageSeconds: Math.round(ageMs / 1000) },
+            responseStatus: 408,
+            response: { refunded: true, status: 'failed', reason },
+            durationMs: 0,
+            ok: false,
+            error: reason,
+          },
+          suToken
+        );
+        refundedCount += 1;
+      }
+      return refundedCount;
+    } catch {
+      return refundedCount;
+    } finally {
+      isSweepingPending = false;
+    }
+  }
+
+  // Warm up Inlomax credentials & config immediately on server boot using server env credentials (no admin visit needed)
+  void (async () => {
+    try {
+      const bootSu = await resolveBackgroundSuToken();
+      await loadProviderConfig(bootSu);
+      await resolveInlomaxApiKey(bootSu);
+      await resolveInlomaxWebhookSecret(bootSu);
+    } catch {
+      // Non-fatal on cold boot
+    }
+  })();
+
+  // Auto-refund any VTU purchase stuck in PENDING beyond 5 minutes
+  setTimeout(() => {
+    void sweepStalePendingVtuTransactions();
+  }, 5000).unref();
+  setInterval(() => {
+    void sweepStalePendingVtuTransactions();
+  }, PENDING_SWEEP_INTERVAL_MS).unref();
 
   // ==================== ADMIN ROUTES ====================
 
@@ -3820,15 +4054,16 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         res.status(401).json({ success: false, message: 'Sign in required.' });
         return;
       }
-      // Per safety rules: pending/timeout Inlomax orders are NOT auto-refunded by client polling.
       const suToken = await deps.resolveServerPbSuperuserToken(req, false);
+      const effSu = suToken || (await resolveBackgroundSuToken());
       const pbHeaders = {
+        'Content-Type': 'application/json',
         Accept: 'application/json',
-        Authorization: `Bearer ${suToken || authUser.token}`,
+        Authorization: `Bearer ${effSu || authUser.token}`,
       };
       const reference = String(req.params.reference || '').trim();
       const tx = await findExistingTxByReference(reference, authUser.id, pbHeaders);
-      const curBal = await deps.getServerUserMainBalance(authUser.id, suToken, authUser.token);
+      const curBal = await deps.getServerUserMainBalance(authUser.id, effSu, authUser.token);
       if (!tx) {
         res.status(404).json({ success: false, refunded: false, message: 'Transaction not found.' });
         return;
@@ -3837,8 +4072,71 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         res.status(200).json({
           success: true,
           refunded: true,
+          status: 'failed',
           newBalance: curBal.balance,
           message: 'Transaction was already refunded.',
+        });
+        return;
+      }
+      if (String(tx.status || '').toLowerCase() === 'pending') {
+        const createdRaw = String(tx.created_at || tx.created || '').trim();
+        const createdMs = createdRaw ? Date.parse(createdRaw) : NaN;
+        const ageMs = Number.isFinite(createdMs) ? Date.now() - createdMs : 0;
+        if (ageMs >= PENDING_AUTO_REFUND_MS) {
+          const meta = tx.metadata && typeof tx.metadata === 'object' ? tx.metadata : {};
+          const preDebitBalance =
+            Number.isFinite(Number(meta.wallet_balance_before)) && Number(meta.wallet_balance_before) > 0
+              ? roundNaira(Number(meta.wallet_balance_before))
+              : curBal.balance + (Number(tx.amount) || 0);
+          const reason = 'Order stayed pending beyond 5 minutes without provider confirmation. Wallet auto-refunded.';
+          const restored = await refundWalletOnce({
+            txId: String(tx.id),
+            userId: authUser.id,
+            preDebitBalance,
+            details: `${String(tx.details || reference).replace(/\s*\[PENDING\]\s*/gi, '').trim()} | FAILED & AUTO-REFUNDED (>5m pending timeout)`,
+            metadata: {
+              ...meta,
+              auto_refunded_at: new Date().toISOString(),
+              status_message: reason,
+            },
+            suToken: effSu,
+            userToken: authUser.token,
+            pbHeaders,
+          });
+          await recordLog(
+            {
+              action: 'auto_refund',
+              method: 'POST',
+              endpoint: '/api/data/auto-refund',
+              reference,
+              userId: authUser.id,
+              amountSent: Number(tx.amount) || 0,
+              request: { reference, ageSeconds: Math.round(ageMs / 1000) },
+              responseStatus: 408,
+              response: { refunded: true, status: 'failed', reason },
+              durationMs: 0,
+              ok: false,
+              error: reason,
+            },
+            effSu
+          );
+          res.status(200).json({
+            success: true,
+            refunded: true,
+            status: 'failed',
+            newBalance: restored,
+            message: reason,
+          });
+          return;
+        }
+        const remainingSec = Math.max(1, Math.ceil((PENDING_AUTO_REFUND_MS - ageMs) / 1000));
+        res.status(200).json({
+          success: false,
+          refunded: false,
+          status: tx.status,
+          retryAfterSeconds: remainingSec,
+          newBalance: curBal.balance,
+          message: `Order is still awaiting confirmation. Auto-refund will trigger after 5 minutes (${remainingSec}s remaining).`,
         });
         return;
       }
@@ -3847,7 +4145,7 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         refunded: false,
         status: tx.status,
         newBalance: curBal.balance,
-        message: 'Pending orders cannot be auto-refunded while awaiting provider confirmation.',
+        message: 'Only pending orders past 5 minutes can be auto-refunded.',
       });
     } catch (err: any) {
       res.status(500).json({ success: false, refunded: false, message: err?.message || 'Error.' });
@@ -4044,6 +4342,37 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
       const matchedSvc = catalog.airtime.find((a) => normalizeNetwork(a.network) === network);
       const serviceID = String(req.body?.serviceID || matchedSvc?.serviceID || NETWORK_TO_ID[network]).trim();
 
+      // PRE-DEBIT CHECK: Verify Inlomax API key BEFORE deducting wallet balance
+      const readyCheck = await ensureInlomaxReadyBeforeDebit({
+        action: 'buy_airtime',
+        endpoint: 'airtime',
+        reference,
+        suToken,
+        logMeta: {
+          userId: authUser.id,
+          userName: authUser.name || authUser.phone || authUser.email,
+          phoneSent: phoneFmt.local11,
+          networkSent: network,
+          amountSent: faceAmount,
+          variationIdSent: serviceID,
+          planName: `${network} ₦${faceAmount} Airtime`,
+        },
+        requestPayload: {
+          serviceID,
+          amount: String(faceAmount),
+          mobileNumber: phoneFmt.local11,
+          'request-id': reference,
+        },
+      });
+      if (!readyCheck.ok) {
+        res.status(503).json({
+          success: false,
+          environment: readyCheck.config.environment,
+          message: `${readyCheck.error} No money was deducted from your wallet.`,
+        });
+        return;
+      }
+
       const pbHeaders = {
         'Content-Type': 'application/json',
         Accept: 'application/json',
@@ -4192,12 +4521,15 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         return;
       }
 
+      const whInfoAirtime = await resolveInlomaxWebhookSecret(suToken);
+      const airtimeSecrets = [readyCheck.keyInfo.key, whInfoAirtime.secret].filter(Boolean);
+      const airtimeRawError = redactText(String(out.message || callRes.error || '').trim(), airtimeSecrets);
       const restored = await refundWalletOnce({
         txId,
         userId: authUser.id,
         preDebitBalance,
-        details: `${network} ₦${faceAmount} Airtime to ${phoneFmt.local11} | Ref: ${reference} | FAILED & REFUNDED: ${scrubProviderNames(out.message).slice(0, 180)}`,
-        metadata: txMeta,
+        details: `${network} ₦${faceAmount} Airtime to ${phoneFmt.local11} | Ref: ${reference} | FAILED & REFUNDED: ${airtimeRawError.slice(0, 180)}`,
+        metadata: { ...txMeta, status_message: airtimeRawError },
         suToken,
         userToken: authUser.token,
         pbHeaders,
@@ -4206,13 +4538,14 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         success: false,
         status: 'failed',
         refunded: true,
+        environment: readyCheck.config.environment,
         reference,
         transactionId: txId,
         newBalance: restored,
-        message: scrubProviderNames(out.message) || 'Airtime purchase failed. Wallet refunded.',
+        message: airtimeRawError || 'Airtime purchase failed. Wallet refunded.',
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, message: scrubProviderNames(err?.message || 'Airtime error.') });
+      res.status(500).json({ success: false, message: redactText(String(err?.message || 'Airtime error.'), []) });
     } finally {
       if (lockRef) inFlightReferences.delete(lockRef);
     }
@@ -4338,6 +4671,37 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
           success: false,
           code: 'INSUFFICIENT_FUNDS',
           message: `Insufficient Funds. Balance is ₦${preDebitBalance.toLocaleString()}.`,
+        });
+        return;
+      }
+
+      // PRE-DEBIT CHECK: Verify Inlomax API key BEFORE deducting wallet balance
+      const readyCheck = await ensureInlomaxReadyBeforeDebit({
+        action: 'buy_electricity',
+        endpoint: 'payelectric',
+        reference,
+        suToken,
+        logMeta: {
+          userId: authUser.id,
+          userName: authUser.name || authUser.phone || authUser.email,
+          phoneSent: meterNum,
+          amountSent: amount,
+          variationIdSent: serviceID,
+          planName: `${providerName} (${meterType === '1' ? 'Prepaid' : 'Postpaid'})`,
+        },
+        requestPayload: {
+          serviceID,
+          meterNum,
+          meterType,
+          amount: String(amount),
+          'request-id': reference,
+        },
+      });
+      if (!readyCheck.ok) {
+        res.status(503).json({
+          success: false,
+          environment: readyCheck.config.environment,
+          message: `${readyCheck.error} No money was deducted from your wallet.`,
         });
         return;
       }
@@ -4488,12 +4852,15 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         return;
       }
 
+      const whInfoElec = await resolveInlomaxWebhookSecret(suToken);
+      const elecSecrets = [readyCheck.keyInfo.key, whInfoElec.secret].filter(Boolean);
+      const elecRawError = redactText(String(out.message || callRes.error || '').trim(), elecSecrets);
       const restored = await refundWalletOnce({
         txId,
         userId: authUser.id,
         preDebitBalance,
-        details: `${providerName} Meter ${meterNum} | Ref: ${reference} | FAILED & REFUNDED: ${scrubProviderNames(out.message).slice(0, 180)}`,
-        metadata: txMeta,
+        details: `${providerName} Meter ${meterNum} | Ref: ${reference} | FAILED & REFUNDED: ${elecRawError.slice(0, 180)}`,
+        metadata: { ...txMeta, status_message: elecRawError },
         suToken,
         userToken: authUser.token,
         pbHeaders,
@@ -4502,13 +4869,14 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         success: false,
         status: 'failed',
         refunded: true,
+        environment: readyCheck.config.environment,
         reference,
         transactionId: txId,
         newBalance: restored,
-        message: scrubProviderNames(out.message) || 'Electricity payment failed. Wallet refunded.',
+        message: elecRawError || 'Electricity payment failed. Wallet refunded.',
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, message: scrubProviderNames(err?.message || 'Electricity error.') });
+      res.status(500).json({ success: false, message: redactText(String(err?.message || 'Electricity error.'), []) });
     } finally {
       if (lockRef) inFlightReferences.delete(lockRef);
     }
@@ -4636,6 +5004,35 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
       const preDebitBalance = roundNaira(preBal.balance);
       if (preDebitBalance < amount) {
         res.status(400).json({ success: false, code: 'INSUFFICIENT_FUNDS', message: 'Insufficient Funds.' });
+        return;
+      }
+
+      // PRE-DEBIT CHECK: Verify Inlomax API key BEFORE deducting wallet balance
+      const readyCheck = await ensureInlomaxReadyBeforeDebit({
+        action: 'buy_cable',
+        endpoint: 'subcable',
+        reference,
+        suToken,
+        logMeta: {
+          userId: authUser.id,
+          userName: authUser.name || authUser.phone || authUser.email,
+          phoneSent: iucNum,
+          amountSent: amount,
+          variationIdSent: serviceID,
+          planName,
+        },
+        requestPayload: {
+          serviceID,
+          iucNum,
+          'request-id': reference,
+        },
+      });
+      if (!readyCheck.ok) {
+        res.status(503).json({
+          success: false,
+          environment: readyCheck.config.environment,
+          message: `${readyCheck.error} No money was deducted from your wallet.`,
+        });
         return;
       }
 
@@ -4772,12 +5169,15 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         return;
       }
 
+      const whInfoCable = await resolveInlomaxWebhookSecret(suToken);
+      const cableSecrets = [readyCheck.keyInfo.key, whInfoCable.secret].filter(Boolean);
+      const cableRawError = redactText(String(out.message || callRes.error || '').trim(), cableSecrets);
       const restored = await refundWalletOnce({
         txId,
         userId: authUser.id,
         preDebitBalance,
-        details: `${planName} IUC ${iucNum} | Ref: ${reference} | FAILED & REFUNDED: ${scrubProviderNames(out.message).slice(0, 180)}`,
-        metadata: txMeta,
+        details: `${planName} IUC ${iucNum} | Ref: ${reference} | FAILED & REFUNDED: ${cableRawError.slice(0, 180)}`,
+        metadata: { ...txMeta, status_message: cableRawError },
         suToken,
         userToken: authUser.token,
         pbHeaders,
@@ -4786,13 +5186,14 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         success: false,
         status: 'failed',
         refunded: true,
+        environment: readyCheck.config.environment,
         reference,
         transactionId: txId,
         newBalance: restored,
-        message: scrubProviderNames(out.message) || 'Cable purchase failed. Wallet refunded.',
+        message: cableRawError || 'Cable purchase failed. Wallet refunded.',
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, message: scrubProviderNames(err?.message || 'Cable error.') });
+      res.status(500).json({ success: false, message: redactText(String(err?.message || 'Cable error.'), []) });
     } finally {
       if (lockRef) inFlightReferences.delete(lockRef);
     }
@@ -4869,6 +5270,34 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
       const preDebitBalance = roundNaira(preBal.balance);
       if (preDebitBalance < totalAmount) {
         res.status(400).json({ success: false, code: 'INSUFFICIENT_FUNDS', message: 'Insufficient Funds.' });
+        return;
+      }
+
+      // PRE-DEBIT CHECK: Verify Inlomax API key BEFORE deducting wallet balance
+      const readyCheck = await ensureInlomaxReadyBeforeDebit({
+        action: 'buy_exam_pin',
+        endpoint: 'education',
+        reference,
+        suToken,
+        logMeta: {
+          userId: authUser.id,
+          userName: authUser.name || authUser.phone || authUser.email,
+          amountSent: totalAmount,
+          variationIdSent: resolvedServiceID,
+          planName: `${examName} x${quantity}`,
+        },
+        requestPayload: {
+          serviceID: resolvedServiceID,
+          quantity: String(quantity),
+          'request-id': reference,
+        },
+      });
+      if (!readyCheck.ok) {
+        res.status(503).json({
+          success: false,
+          environment: readyCheck.config.environment,
+          message: `${readyCheck.error} No money was deducted from your wallet.`,
+        });
         return;
       }
 
@@ -5007,12 +5436,15 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         return;
       }
 
+      const whInfoExam = await resolveInlomaxWebhookSecret(suToken);
+      const examSecrets = [readyCheck.keyInfo.key, whInfoExam.secret].filter(Boolean);
+      const examRawError = redactText(String(out.message || callRes.error || '').trim(), examSecrets);
       const restored = await refundWalletOnce({
         txId,
         userId: authUser.id,
         preDebitBalance,
-        details: `${examName} x${quantity} | Ref: ${reference} | FAILED & REFUNDED: ${scrubProviderNames(out.message).slice(0, 180)}`,
-        metadata: txMeta,
+        details: `${examName} x${quantity} | Ref: ${reference} | FAILED & REFUNDED: ${examRawError.slice(0, 180)}`,
+        metadata: { ...txMeta, status_message: examRawError },
         suToken,
         userToken: authUser.token,
         pbHeaders,
@@ -5021,13 +5453,14 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         success: false,
         status: 'failed',
         refunded: true,
+        environment: readyCheck.config.environment,
         reference,
         transactionId: txId,
         newBalance: restored,
-        message: scrubProviderNames(out.message) || 'Exam PIN purchase failed. Wallet refunded.',
+        message: examRawError || 'Exam PIN purchase failed. Wallet refunded.',
       });
     } catch (err: any) {
-      res.status(500).json({ success: false, message: scrubProviderNames(err?.message || 'Exam PIN error.') });
+      res.status(500).json({ success: false, message: redactText(String(err?.message || 'Exam PIN error.'), []) });
     } finally {
       if (lockRef) inFlightReferences.delete(lockRef);
     }

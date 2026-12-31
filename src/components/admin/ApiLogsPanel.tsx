@@ -142,6 +142,11 @@ export const ApiLogsPanel: React.FC<ApiLogsPanelProps> = ({ showToast }) => {
           >
             <option value="all">All Actions</option>
             <option value="buy_data">Data Purchases (buy_data)</option>
+            <option value="buy_airtime">Airtime Purchases (buy_airtime)</option>
+            <option value="buy_electricity">Electricity (buy_electricity)</option>
+            <option value="buy_cable">Cable TV (buy_cable)</option>
+            <option value="buy_exam_pin">Exam PINs (buy_exam_pin)</option>
+            <option value="auto_refund">Auto-Refunds (auto_refund)</option>
             <option value="unmapped_plan_blocked">Blocked / Unmapped Plans</option>
             <option value="sync_services">Service Syncs (sync_services)</option>
             <option value="get_balance">Balance Checks (get_balance)</option>
