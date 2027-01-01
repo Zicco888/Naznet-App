@@ -11,6 +11,7 @@ export type WidgetKey =
   | 'exam_pin'
   | 'fund_wallet'
   | 'transfer'
+  | 'swap_wallet'
   | 'transactions'
   | 'referral'
   | 'support'
@@ -109,6 +110,14 @@ export const WIDGET_DEFINITIONS: WidgetDefinition[] = [
     category: 'wallet_finance',
     description: 'Wallet-to-wallet and bank fund transfers',
     defaultMessage: 'Transfer service is temporarily unavailable, please check back later.',
+  },
+  {
+    widgetKey: 'swap_wallet',
+    label: 'Swap Wallet',
+    shortLabel: 'Swap Wallet',
+    category: 'wallet_finance',
+    description: 'Instant 1:1 swap between VTU Wallet and EasyBuy Wallet',
+    defaultMessage: 'Swap Wallet is temporarily unavailable, please check back later.',
   },
   {
     widgetKey: 'transactions',
@@ -441,6 +450,10 @@ export function getWidgetKeyForScreen(screen: ScreenId): WidgetKey | null {
       return 'exam_pin';
     case 'fund_wallet':
       return 'fund_wallet';
+    case 'transfer':
+      return 'transfer';
+    case 'swap_wallet':
+      return 'swap_wallet';
     case 'transactions':
       return 'transactions';
     case 'referral':

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { PhoneStatusBar } from '../common/PhoneStatusBar';
 import { BottomNav } from '../common/BottomNav';
@@ -42,6 +42,7 @@ import {
   Check,
   Wallet,
   Gift,
+  ArrowLeftRight,
   ArrowUpRight,
   TrendingUp,
   BarChart2,
@@ -68,9 +69,14 @@ import {
   Lock,
   Loader2,
   ArrowUpFromLine,
+  ArrowDownLeft,
+  CalendarCheck,
+  Landmark,
+  RefreshCw,
 } from 'lucide-react';
 import { ScreenId } from '../../types';
 import { useWidgetSettings, WidgetKey } from '../../lib/widgetSettings';
+import { classifyTransactionRecord } from '../../utils/transactionClassification';
 
 export const HomeScreen: React.FC = () => {
   const {
@@ -86,6 +92,7 @@ export const HomeScreen: React.FC = () => {
     purchaseCableTv,
     fetchSupabaseUserData,
     refreshSaleCredit,
+    refreshAllBalancesFromServer,
     referralSettings,
   } = useApp();
 
@@ -113,6 +120,10 @@ export const HomeScreen: React.FC = () => {
     totalTransactions: number;
   } | null>(null);
   const [easybuyWallet, setEasybuyWallet] = useState<EasyBuyWalletSnapshot | null>(null);
+  const [isPullRefreshing, setIsPullRefreshing] = useState(false);
+  const [pullDistance, setPullDistance] = useState(0);
+  const touchStartYRef = useRef<number | null>(null);
+  const homeScrollRef = useRef<HTMLDivElement | null>(null);
   const [lockedWidgetPopup, setLockedWidgetPopup] = useState<{
     title: string;
     message: string;
@@ -359,20 +370,31 @@ export const HomeScreen: React.FC = () => {
       ? user.balance
       : 0;
 
-  // Single Source of Truth Star Rating derived ONLY from qualifying SUCCESSFUL transactions + live Admin Star Levels
+  // Single Source of Truth Star Rating from server `users.stars` / `users.star_level`
   const localSuccessfulTxCount = countSuccessfulStarTransactions(transactions);
   const transactionCount =
-    serverStarTxCount !== null
-      ? Math.max(serverStarTxCount, localSuccessfulTxCount)
+    typeof contextUser?.qualifyingTxCount === 'number'
+      ? contextUser.qualifyingTxCount
+      : serverStarTxCount !== null
+      ? serverStarTxCount
       : localSuccessfulTxCount;
-  const starRating = getStarProgress(transactionCount, starLevels);
+  const baseStarRating = getStarProgress(transactionCount, starLevels);
+  const canonicalServerStars =
+    typeof contextUser?.stars === 'number' && contextUser.stars >= 1
+      ? (Math.max(1, Math.min(5, Math.floor(contextUser.stars))) as 1 | 2 | 3 | 4 | 5)
+      : baseStarRating.stars;
+  const starRating = {
+    ...baseStarRating,
+    stars: canonicalServerStars,
+    level: contextUser?.starLevel || baseStarRating.level,
+  };
 
   // Auto-sync user stars to PocketBase `users` collection & detect level upgrades
   useEffect(() => {
     const syncKey = String(contextUser?.id || contextUser?.referralCode || '').trim();
     if (!syncKey || syncKey === 'guest') return;
     let active = true;
-    syncUserStars(syncKey, { txCountHint: localSuccessfulTxCount }).then((res) => {
+    syncUserStars(syncKey).then((res) => {
       if (!active || !res) return;
       setServerStarTxCount(res.totalTransactions);
       if (res.upgraded) {
@@ -386,7 +408,7 @@ export const HomeScreen: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [contextUser?.id, contextUser?.referralCode, localSuccessfulTxCount]);
+  }, [contextUser?.id, contextUser?.referralCode]);
 
   // Also celebrate immediately if user crosses a threshold locally or admin lowers a requirement
   useEffect(() => {
@@ -609,12 +631,63 @@ export const HomeScreen: React.FC = () => {
     }
   };
 
+  const handleHomeForceRefresh = async () => {
+    if (isPullRefreshing) return;
+    setIsPullRefreshing(true);
+    try {
+      await Promise.all([
+        refreshAllBalancesFromServer({ force: true }),
+        fetchSupabaseUserData(contextUser?.id).catch(() => {}),
+      ]);
+    } finally {
+      setIsPullRefreshing(false);
+      setPullDistance(0);
+    }
+  };
+
   return (
     <div className="flex flex-col h-full min-h-[640px] bg-slate-50 text-slate-800">
       <PhoneStatusBar />
 
-      {/* Main Scrollable Area */}
-      <div className="flex-1 overflow-y-auto px-4 pb-6 space-y-4">
+      {/* Main Scrollable Area (supports pull-to-refresh forcing fresh server fetch) */}
+      <div
+        ref={homeScrollRef}
+        className="flex-1 overflow-y-auto px-4 pb-6 space-y-4"
+        onTouchStart={(e) => {
+          if (homeScrollRef.current && homeScrollRef.current.scrollTop <= 2) {
+            touchStartYRef.current = e.touches[0]?.clientY ?? null;
+          } else {
+            touchStartYRef.current = null;
+          }
+        }}
+        onTouchMove={(e) => {
+          if (touchStartYRef.current === null || isPullRefreshing) return;
+          const dy = (e.touches[0]?.clientY ?? 0) - touchStartYRef.current;
+          if (dy > 0 && homeScrollRef.current && homeScrollRef.current.scrollTop <= 2) {
+            setPullDistance(Math.min(72, Math.round(dy * 0.55)));
+          }
+        }}
+        onTouchEnd={() => {
+          if (pullDistance >= 52 && !isPullRefreshing) {
+            handleHomeForceRefresh();
+          } else {
+            setPullDistance(0);
+          }
+          touchStartYRef.current = null;
+        }}
+      >
+        {(pullDistance > 8 || isPullRefreshing) && (
+          <div className="flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-bold text-[#AF2EBF]">
+            <RefreshCw className={`w-3.5 h-3.5 ${isPullRefreshing ? 'animate-spin' : ''}`} />
+            <span>
+              {isPullRefreshing
+                ? 'Refreshing live balances...'
+                : pullDistance >= 52
+                ? 'Release to refresh'
+                : 'Pull to refresh'}
+            </span>
+          </div>
+        )}
         {/* Header Bar */}
         <div className="flex items-center justify-between gap-2 pt-1 pb-1">
           <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -1164,6 +1237,22 @@ export const HomeScreen: React.FC = () => {
                   Icon: Tv,
                   onTap: () => setShowCableTvModal(true),
                 },
+                {
+                  widgetKey: 'transfer' as WidgetKey,
+                  label: 'Transfer',
+                  bg: '#E0F2FE',
+                  color: '#0284C7',
+                  Icon: Send,
+                  onTap: () => navigateTo('transfer'),
+                },
+                {
+                  widgetKey: 'swap_wallet' as WidgetKey,
+                  label: 'Swap Wallet',
+                  bg: '#CCFBF1',
+                  color: '#0D9488',
+                  Icon: ArrowLeftRight,
+                  onTap: () => navigateTo('swap_wallet'),
+                },
               ] as Array<{
                 widgetKey: WidgetKey;
                 label: string;
@@ -1321,13 +1410,14 @@ export const HomeScreen: React.FC = () => {
               </div>
             ) : (
               transactions.slice(0, 3).map((tx) => {
+                const cls = classifyTransactionRecord(tx);
                 const isBuyerRefund =
-                  tx.type === 'escrow_refund' ||
-                  (tx.isCredit && String(tx.title || '').toLowerCase().includes('escrow refund'));
+                  cls.kind === 'REFUND' &&
+                  String(tx.type || '').toLowerCase() !== 'seller_escrow_refund';
                 const isSellerRefund =
-                  tx.type === 'seller_escrow_refund' ||
+                  String(tx.type || '').toLowerCase() === 'seller_escrow_refund' ||
                   (!tx.isCredit && String(tx.title || '').toLowerCase().includes('escrow refund'));
-                const isCreditTx = isBuyerRefund || Boolean(tx.isCredit);
+                const isCreditTx = isBuyerRefund ? true : isSellerRefund ? false : cls.isCredit;
                 const statusLower = String(tx.status || '').toLowerCase();
                 const isFailedOrCancelled =
                   statusLower.includes('fail') ||
@@ -1344,62 +1434,71 @@ export const HomeScreen: React.FC = () => {
                     <div className="flex items-center gap-3 min-w-0">
                       <div
                         className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold text-xs shrink-0 ${
-                          isBuyerRefund
-                            ? 'bg-emerald-100 text-emerald-700'
-                            : isSellerRefund
+                          isSellerRefund
                             ? 'bg-slate-100 text-slate-500'
+                            : cls.kind === 'TRANSFER_IN' || cls.kind === 'DEPOSIT' || isBuyerRefund
+                            ? 'bg-emerald-100 text-emerald-600'
+                            : cls.kind === 'TRANSFER_OUT'
+                            ? 'bg-rose-100 text-rose-600'
+                            : cls.kind === 'WALLET_SWAP'
+                            ? 'bg-teal-100 text-teal-600'
+                            : cls.isEasyBuy
+                            ? 'bg-amber-100 text-amber-600'
                             : isFailedOrCancelled
                             ? 'bg-rose-100 text-rose-600'
+                            : cls.isShopOrder
+                            ? 'bg-orange-100 text-orange-600'
                             : 'bg-purple-50 text-[#AF2EBF]'
                         }`}
                       >
-                        {isBuyerRefund
-                          ? '↙'
-                          : isSellerRefund
-                          ? 'ℹ'
-                          : tx.type === 'data'
-                          ? 'GB'
-                          : tx.type === 'airtime'
-                          ? '₦'
-                          : tx.type === 'electricity'
-                          ? '⚡'
-                          : tx.type === 'cable'
-                          ? '📺'
-                          : tx.type === 'water'
-                          ? '💧'
-                          : tx.type === 'bank_transfer' || tx.type === 'withdrawal'
-                          ? '🏦'
-                          : tx.type === 'transfer'
-                          ? '↗️'
-                          : tx.type === 'fund' || tx.type === 'deposit'
-                          ? '↙'
-                          : tx.type === 'market_order' || tx.type === 'invoice'
-                          ? '🛍️'
-                          : '🎓'}
+                        {isBuyerRefund || cls.kind === 'TRANSFER_IN' ? (
+                          <ArrowDownLeft className="w-4 h-4" />
+                        ) : cls.kind === 'TRANSFER_OUT' ? (
+                          <ArrowUpRight className="w-4 h-4" />
+                        ) : cls.kind === 'WALLET_SWAP' ? (
+                          <ArrowLeftRight className="w-4 h-4" />
+                        ) : cls.isEasyBuy ? (
+                          <CalendarCheck className="w-4 h-4" />
+                        ) : cls.kind === 'DEPOSIT' ? (
+                          <Landmark className="w-4 h-4" />
+                        ) : cls.kind === 'DATA' ? (
+                          <Smartphone className="w-4 h-4" />
+                        ) : cls.kind === 'AIRTIME' ? (
+                          <PhoneCall className="w-4 h-4" />
+                        ) : cls.kind === 'ELECTRICITY' ? (
+                          <Zap className="w-4 h-4" />
+                        ) : cls.kind === 'CABLE' ? (
+                          <Tv className="w-4 h-4" />
+                        ) : cls.kind === 'WATER' ? (
+                          <Droplet className="w-4 h-4" />
+                        ) : cls.kind === 'EXAM' ? (
+                          <GraduationCap className="w-4 h-4" />
+                        ) : cls.isShopOrder ? (
+                          <ShoppingBag className="w-4 h-4" />
+                        ) : (
+                          <ReceiptText className="w-4 h-4" />
+                        )}
                       </div>
                       <div className="min-w-0">
                         <h4 className="text-xs font-bold text-slate-900 truncate">
                           {isSellerRefund
-                            ? 'Order Cancelled - Escrow Released - No funds received'
-                            : tx.title}
+                            ? 'Order Cancelled - No funds received'
+                            : cls.title}
                         </h4>
                         <p className="text-[10px] text-slate-400 font-medium truncate">
-                          {tx.date}
-                          {tx.reference ? ` • ${tx.reference}` : ''}
+                          {cls.label} • {tx.date}
                         </p>
                       </div>
                     </div>
 
                     <div className="text-right shrink-0 ml-2">
                       <div
-                        className={`text-xs font-bold ${
+                        className={`text-xs font-black tabular-nums ${
                           isSellerRefund
                             ? 'text-slate-500'
                             : isCreditTx
                             ? 'text-emerald-600'
-                            : isFailedOrCancelled
-                            ? 'text-rose-600'
-                            : 'text-slate-900'
+                            : 'text-rose-600'
                         }`}
                       >
                         {isSellerRefund
@@ -1428,7 +1527,10 @@ export const HomeScreen: React.FC = () => {
         {/* WALLET 2: EASYBUY BALANCE CARD (Monnify — Physical Goods on Installment ONLY) */}
         {(() => {
           const saleCredit = contextUser?.saleCredit ?? easybuyWallet?.saleCredit;
-          const ebBal = saleCredit?.easyBuyBalance ?? easybuyWallet?.easybuyBalance ?? 0;
+          const ebBal =
+            typeof contextUser?.easyBuyBalance === 'number'
+              ? contextUser.easyBuyBalance
+              : saleCredit?.easyBuyBalance ?? easybuyWallet?.easybuyBalance ?? 0;
           const ebCredit = saleCredit?.goodsCreditAvailable ?? easybuyWallet?.goodsCreditAvailable ?? 0;
           const ebRemaining =
             saleCredit?.remainingGoodsPayment ?? easybuyWallet?.remainingGoodsPayment ?? 0;

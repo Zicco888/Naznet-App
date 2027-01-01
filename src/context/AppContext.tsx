@@ -24,9 +24,15 @@ import {
   pbEnsureUniqueReferralCode,
   pbEnsureTransactionsCollection,
   pbUpdateUserPin,
+  pb,
   pbGetCurrentAuthRecord,
   runPbRequest,
 } from '../lib/pocketbaseClient';
+import {
+  fetchServerInAppNotifications,
+  fetchWalletBalancesAndSettings,
+} from '../lib/walletTransferSwap';
+import { classifyTransactionRecord } from '../utils/transactionClassification';
 import {
   ReferralSettings,
   DEFAULT_REFERRAL_SETTINGS,
@@ -125,6 +131,12 @@ interface AppContextType {
   // User & Balances
   user: User;
   refreshSaleCredit: () => Promise<UserSaleCredit | null>;
+  refreshAllBalancesFromServer: (opts?: { force?: boolean }) => Promise<{
+    vtuBalance: number;
+    easyBuyBalance: number;
+    stars: number;
+    starLevel: string;
+  } | null>;
   isBalanceHidden: boolean;
   toggleBalanceVisibility: () => void;
   isPaystackTestMode: boolean;
@@ -522,19 +534,147 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   userRef.current = user;
   const isPaystackTestMode = false;
 
+  // Monotonic version guards so slow earlier server responses NEVER overwrite newer balances or stars
+  const balanceVersionRef = useRef<number>(0);
+  const saleCreditVersionRef = useRef<number>(0);
+  const userFetchSeqRef = useRef<number>(0);
+
   // Single Source of Truth for all EasyBuy calculations (`user.saleCredit`)
+  const applyCanonicalSaleCredit = useCallback((nextCredit: UserSaleCredit | null | undefined) => {
+    if (!nextCredit) return;
+    const incomingVer = Number(nextCredit.balanceVersion || 0) || Date.now();
+    if (incomingVer < saleCreditVersionRef.current) return;
+    saleCreditVersionRef.current = incomingVer;
+    const shouldUpdateBalanceFields = incomingVer >= balanceVersionRef.current;
+    if (shouldUpdateBalanceFields) balanceVersionRef.current = incomingVer;
+    setUser((prev) => {
+      if (!prev.id) return prev;
+      return {
+        ...prev,
+        saleCredit: nextCredit,
+        ...(shouldUpdateBalanceFields
+          ? {
+              easyBuyBalance: Math.max(0, Math.round(Number(nextCredit.easyBuyBalance || 0))),
+              stars: Math.max(1, Math.min(5, Math.floor(Number(nextCredit.stars || prev.stars || 1)))),
+              starLevel: nextCredit.starLevel || prev.starLevel,
+              balanceVersion: incomingVer,
+            }
+          : {}),
+      };
+    });
+  }, []);
+
   const refreshSaleCredit = useCallback(async (): Promise<UserSaleCredit | null> => {
     try {
       const snap = await fetchMyEasyBuyWalletSnapshot();
       const nextCredit = snap?.saleCredit ?? null;
       if (nextCredit) {
-        setUser((prev) => (prev.id ? { ...prev, saleCredit: nextCredit } : prev));
+        applyCanonicalSaleCredit(nextCredit);
       }
       return nextCredit;
     } catch {
       return null;
     }
-  }, []);
+  }, [applyCanonicalSaleCredit]);
+
+  // Unified server refresh for VTU balance, EasyBuy balance, stars, and starLevel (bypasses caches)
+  const refreshAllBalancesFromServer = useCallback(
+    async (_opts?: { force?: boolean }) => {
+      try {
+        const [walSnap, ebSnap] = await Promise.all([
+          fetchWalletBalancesAndSettings(),
+          fetchMyEasyBuyWalletSnapshot(),
+        ]);
+
+        if (!walSnap.success && !ebSnap?.saleCredit) {
+          return null;
+        }
+
+        const incomingVer = Math.max(
+          Number(walSnap.balanceVersion || 0),
+          Number(ebSnap?.balanceVersion || ebSnap?.saleCredit?.balanceVersion || 0),
+          Date.now()
+        );
+
+        if (incomingVer < balanceVersionRef.current) {
+          return null; // Discard stale out-of-order response
+        }
+
+        const resolvedVtu = walSnap.success
+          ? Math.max(0, Math.round(Number(walSnap.vtuBalance || 0)))
+          : undefined;
+        const resolvedEasyBuy = ebSnap?.saleCredit
+          ? Math.max(0, Math.round(Number(ebSnap.saleCredit.easyBuyBalance || 0)))
+          : walSnap.success
+          ? Math.max(0, Math.round(Number(walSnap.easyBuyBalance || 0)))
+          : undefined;
+        const resolvedStars = walSnap.success && walSnap.stars
+          ? Math.max(1, Math.min(5, Math.floor(walSnap.stars)))
+          : ebSnap?.saleCredit?.stars
+          ? Math.max(1, Math.min(5, Math.floor(Number(ebSnap.saleCredit.stars))))
+          : undefined;
+        const resolvedStarLevel =
+          (walSnap.success && walSnap.starLevel) ||
+          ebSnap?.saleCredit?.starLevel ||
+          undefined;
+
+        balanceVersionRef.current = incomingVer;
+        if (ebSnap?.saleCredit) {
+          const scVer = Number(ebSnap.saleCredit.balanceVersion || incomingVer);
+          if (scVer >= saleCreditVersionRef.current) {
+            saleCreditVersionRef.current = scVer;
+          }
+        }
+
+        const prevSnap = userRef.current;
+        const snapshotResult: {
+          vtuBalance: number;
+          easyBuyBalance: number;
+          stars: number;
+          starLevel: string;
+        } | null = prevSnap?.id
+          ? {
+              vtuBalance: resolvedVtu !== undefined ? resolvedVtu : prevSnap.walletBalance,
+              easyBuyBalance:
+                resolvedEasyBuy !== undefined ? resolvedEasyBuy : prevSnap.easyBuyBalance ?? 0,
+              stars: resolvedStars !== undefined ? resolvedStars : prevSnap.stars ?? 1,
+              starLevel: resolvedStarLevel || prevSnap.starLevel || 'BEGINNER',
+            }
+          : null;
+
+        setUser((prev) => {
+          if (!prev.id) return prev;
+          const nextVtu = resolvedVtu !== undefined ? resolvedVtu : prev.walletBalance;
+          const nextEasyBuy =
+            resolvedEasyBuy !== undefined ? resolvedEasyBuy : prev.easyBuyBalance ?? 0;
+          const nextStars =
+            resolvedStars !== undefined ? resolvedStars : prev.stars ?? 1;
+          const nextStarLevel = resolvedStarLevel || prev.starLevel || 'BEGINNER';
+          return {
+            ...prev,
+            walletBalance: nextVtu,
+            easyBuyBalance: nextEasyBuy,
+            stars: nextStars,
+            starLevel: nextStarLevel,
+            qualifyingTxCount:
+              walSnap.qualifyingTxCount !== undefined
+                ? walSnap.qualifyingTxCount
+                : prev.qualifyingTxCount,
+            balanceVersion: incomingVer,
+            ...(ebSnap?.saleCredit &&
+            Number(ebSnap.saleCredit.balanceVersion || incomingVer) >= saleCreditVersionRef.current
+              ? { saleCredit: ebSnap.saleCredit }
+              : {}),
+          };
+        });
+
+        return snapshotResult;
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     if (!user.id) return;
@@ -542,19 +682,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const handleDirectCredit = (ev: Event) => {
       const detail = (ev as CustomEvent)?.detail;
       if (detail?.saleCredit) {
-        setUser((prev) => (prev.id ? { ...prev, saleCredit: detail.saleCredit } : prev));
+        applyCanonicalSaleCredit(detail.saleCredit);
       }
     };
     const handleEasyBuyUpdated = () => {
-      refreshSaleCredit();
+      refreshAllBalancesFromServer({ force: true });
+    };
+    const handleWalletUpdated = () => {
+      refreshAllBalancesFromServer({ force: true });
     };
     window.addEventListener('naznet_sale_credit_updated', handleDirectCredit);
     window.addEventListener('naznet_easybuy_updated', handleEasyBuyUpdated);
+    window.addEventListener('naznet_users_updated', handleWalletUpdated);
     return () => {
       window.removeEventListener('naznet_sale_credit_updated', handleDirectCredit);
       window.removeEventListener('naznet_easybuy_updated', handleEasyBuyUpdated);
+      window.removeEventListener('naznet_users_updated', handleWalletUpdated);
     };
-  }, [user.id, refreshSaleCredit]);
+  }, [user.id, refreshSaleCredit, applyCanonicalSaleCredit, refreshAllBalancesFromServer]);
 
   // Verify Paystack LIVE configuration on startup (Test Mode permanently disabled)
   useEffect(() => {
@@ -1276,21 +1421,89 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   };
                 }
 
-                // Detect explicit VTU transactions FIRST so NZ-VTU-* references are NEVER hijacked as Shop Orders!
+                // Detect explicit VTU, Transfer, Swap, and EasyBuy transactions FIRST so NZ-VTU-*, NZ-TRF-*, NZ-SWP-*, EB-* are NEVER hijacked as Shop Orders!
                 const lowerCat = String(t.category || '').trim().toLowerCase();
                 const rawReceiptType = String(
                   t.receipt_type || t.metadata?.receipt_type || ''
                 )
                   .trim()
                   .toLowerCase();
+                const txMetaObj = t.metadata && typeof t.metadata === 'object' ? t.metadata : undefined;
+                const isTransferOrSwapOrEasyBuy =
+                  /^NZ-(TRF|SWP)-/i.test(rawRefClean) ||
+                  /^TRF-/i.test(rawRefClean) ||
+                  /^EB-(AUTO|DOWN|PAY|CR)-/i.test(rawRefClean) ||
+                  ['transfer_in', 'transfer_out', 'wallet_swap', 'wallet_swap_in', 'wallet_swap_out', 'easybuy_payment', 'easybuy_installment_payment', 'easybuy_partial_payment', 'easybuy_down_payment', 'easybuy_admin_credit', 'naznet p2p', 'p2p_transfer'].includes(lowerType) ||
+                  ['transfer', 'swap', 'wallet_swap', 'easybuy'].includes(lowerCat) ||
+                  svcLower.includes('wallet swap') ||
+                  svcLower.includes('transfer in') ||
+                  svcLower.includes('transfer out');
+
+                if (isTransferOrSwapOrEasyBuy) {
+                  const cls = classifyTransactionRecord({
+                    type: rawType,
+                    direction: t.direction,
+                    category: t.category,
+                    service: t.service,
+                    title: t.title,
+                    details: t.details || t.description,
+                    reference: t.reference || refStr,
+                    metadata: txMetaObj,
+                  });
+                  const rawSt = String(t.status || '').trim().toLowerCase();
+                  const normalizedStatus =
+                    rawSt === 'success' || rawSt === 'completed' || rawSt === 'successful'
+                      ? 'Successful'
+                      : rawSt === 'failed'
+                      ? 'Failed'
+                      : rawSt === 'rolled_back' || rawSt === 'reversed'
+                      ? 'Reversed'
+                      : rawSt === 'pending' || rawSt === 'processing'
+                      ? 'Pending'
+                      : t.status || 'Successful';
+                  return {
+                    id: t.id || refStr,
+                    userId: t.user_id,
+                    category: cls.category,
+                    type: cls.kind,
+                    direction: cls.direction,
+                    label: cls.label,
+                    title: cls.title,
+                    service: cls.label,
+                    details: cls.subtitle || t.details || t.reference,
+                    amount: Math.abs(Number(t.amount) || 0),
+                    status: normalizedStatus,
+                    reference: t.reference || refStr,
+                    date: rawDate.toLocaleString('en-NG', { dateStyle: 'medium', timeStyle: 'short' }),
+                    timestamp: rawDate.getTime(),
+                    phone: t.phone || t.user_phone || userPhone,
+                    sender: cls.senderName || txMetaObj?.sender_name || undefined,
+                    recipient: cls.receiverName || txMetaObj?.receiver_name || undefined,
+                    previousBalance:
+                      txMetaObj?.previous_balance != null
+                        ? Number(txMetaObj.previous_balance)
+                        : txMetaObj?.wallet_balance_before != null
+                        ? Number(txMetaObj.wallet_balance_before)
+                        : undefined,
+                    newBalance:
+                      txMetaObj?.new_balance != null
+                        ? Number(txMetaObj.new_balance)
+                        : txMetaObj?.wallet_balance_after != null
+                        ? Number(txMetaObj.wallet_balance_after)
+                        : undefined,
+                    metadata: txMetaObj,
+                    isCredit: cls.isCredit,
+                  };
+                }
+
                 const isExplicitVtuTx =
                   rawReceiptType === 'vtu' ||
                   /^NZ-VTU-/i.test(rawRefClean) ||
-                  ['data', 'airtime', 'cable', 'electricity', 'nepa', 'exam', 'water'].includes(lowerCat) ||
-                  ['data', 'airtime', 'cable', 'electricity', 'nepa', 'exam', 'water'].includes(lowerType);
+                  ['data', 'airtime', 'cable', 'electricity', 'nepa', 'exam', 'exam_pin', 'water'].includes(lowerCat) ||
+                  ['data', 'airtime', 'cable', 'electricity', 'nepa', 'exam', 'exam_pin', 'water'].includes(lowerType);
 
                 // Detect Shop Order / Escrow Held rows in transactions table
-                const isNonMarketNzRef = /^NZ-(VTU|WD|TEST|DBG|TX)-/i.test(rawRefClean);
+                const isNonMarketNzRef = /^NZ-(VTU|TRF|SWP|WD|TEST|DBG|TX)-/i.test(rawRefClean);
                 const isLegacyShopOrderTx =
                   !isExplicitVtuTx &&
                   (lowerType === 'shop_order' ||
@@ -1338,9 +1551,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     id: t.id || refStr,
                     userId: t.user_id,
                     category: 'market',
-                    type: 'shop_order',
-                    title: `${t.service || 'Shop Order'} - Shop Order`,
-                    service: t.service || 'Naznet Market',
+                    type: 'SHOP_ORDER',
+                    direction: role === 'seller' ? 'CREDIT' : 'DEBIT',
+                    label: 'Shop Order',
+                    title: `${t.service || 'Shop Order'}`,
+                    service: 'Shop Order',
                     details: t.details || `Shop Order ${rawRefClean}`,
                     amount: txAmt,
                     status: txIsCancelled
@@ -1369,6 +1584,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   lowerType === 'bank transfer' ||
                   lowerType === 'bank_transfer' ||
                   svcLower.includes('bank transfer');
+                const isWithdrawal = lowerType === 'withdrawal' || lowerCat === 'withdrawal';
                 const isP2P =
                   lowerType === 'naznet p2p' ||
                   lowerType === 'p2p_transfer' ||
@@ -1380,6 +1596,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   lowerType.includes('refund') ||
                   lowerType === 'credit' ||
                   svcLower.includes('escrow refund');
+                const isDepositTx =
+                  lowerType === 'deposit' ||
+                  lowerType === 'wallet_funding' ||
+                  lowerCat === 'deposit';
                 const isSellerCancelLog =
                   lowerType === 'order cancelled by you' ||
                   lowerType === 'order_cancelled';
@@ -1388,6 +1608,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   lowerType === 'sale' || lowerType === 'purchase' || isExplicitVtuTx
                     ? ['airtime', 'data', 'cable', 'electricity', 'exam', 'water'].includes(lowerCat)
                       ? lowerCat
+                      : lowerCat === 'exam_pin'
+                      ? 'exam'
                       : svcLower.includes('airtime')
                       ? 'airtime'
                       : svcLower.includes('electric') || svcLower.includes('nepa') || svcLower.includes('disco')
@@ -1407,10 +1629,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                     : rawType;
 
                 const mappedCategory =
-                  isShopCredit || isEscrowRefund
+                  isShopCredit || isEscrowRefund || isDepositTx
                     ? 'deposit'
                     : isSellerCancelLog
                     ? 'market'
+                    : isWithdrawal
+                    ? 'withdrawal'
                     : isBankTransfer
                     ? 'bank_transfer'
                     : isP2P || isShopWithdraw
@@ -1430,39 +1654,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                   ? 'Pending'
                   : t.status || 'Successful';
 
-                const txMeta = t.metadata && typeof t.metadata === 'object' ? t.metadata : undefined;
+                const txMeta = txMetaObj;
                 const resolvedReceiptType = isExplicitVtuTx
                   ? 'vtu'
                   : rawReceiptType === 'market' || isSellerCancelLog
                   ? 'market'
                   : undefined;
 
+                const clsFinal = classifyTransactionRecord({
+                  type: inferredVtuType,
+                  direction: t.direction,
+                  category: mappedCategory,
+                  service: t.service,
+                  title: t.title,
+                  details: t.details || t.description,
+                  reference: t.reference,
+                  phone: t.phone || t.user_phone || userPhone,
+                  receiptType: resolvedReceiptType,
+                  metadata: txMeta,
+                });
+
+                const explicitCredit =
+                  isShopCredit || isEscrowRefund || isReferralBonus || isDepositTx
+                    ? true
+                    : isWithdrawal || isBankTransfer || isShopWithdraw || isExplicitVtuTx
+                    ? false
+                    : clsFinal.isCredit;
+
                 return {
                   id: t.id || t.reference,
                   userId: t.user_id,
                   category: mappedCategory,
-                  type: inferredVtuType,
+                  type: isExplicitVtuTx ? String(inferredVtuType).toUpperCase() : isDepositTx ? 'DEPOSIT' : isWithdrawal ? 'WITHDRAWAL' : isEscrowRefund ? 'REFUND' : clsFinal.kind,
+                  direction: explicitCredit ? 'CREDIT' : 'DEBIT',
+                  label: clsFinal.label,
                   title: isEscrowRefund
-                    ? t.type && String(t.type).toLowerCase().includes('refund')
-                      ? String(t.type)
-                      : 'Escrow Refund'
+                    ? 'Escrow Refund'
                     : isSellerCancelLog
                     ? 'Order Cancelled by You'
                     : isReferralBonus
                     ? svcLower.includes('transfer') || refStr.startsWith('REFW')
                       ? 'Referral Earnings Transfer'
                       : 'Referral Bonus'
-                    : t.service ||
-                      (isShopCredit
-                        ? 'Credit from My Shop Withdraw'
-                        : isShopWithdraw
-                        ? 'Withdraw from My Shop to Main Wallet'
-                        : `${rawType.toUpperCase()} Transaction`),
+                    : isDepositTx
+                    ? String(t.title || t.service || 'Wallet Deposit')
+                    : clsFinal.title || t.service || `${rawType.toUpperCase()} Transaction`,
                   service: isReferralBonus
-                    ? svcLower.includes('transfer') || refStr.startsWith('REFW')
-                      ? 'Referral Earnings Transfer'
-                      : 'Referral Bonus'
-                    : t.service || (isEscrowRefund ? 'Escrow Refund' : 'Naznet VTU'),
+                    ? 'Referral'
+                    : isEscrowRefund
+                    ? 'Refund'
+                    : isDepositTx
+                    ? 'Deposit'
+                    : clsFinal.label,
                   details: t.details || t.reference,
                   amount: Math.abs(Number(t.amount) || 0),
                   status: normalizedStatus,
@@ -1486,7 +1729,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                       : undefined,
                   receiptType: resolvedReceiptType,
                   metadata: txMeta,
-                  isCredit: isShopCredit || isEscrowRefund || isReferralBonus ? true : undefined,
+                  isCredit: explicitCredit,
                 };
               })
               .filter((tx): tx is Transaction => Boolean(tx))
@@ -2285,6 +2528,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, []);
 
+  // Poll server notifications so transfer receivers see instant in-app alerts
+  useEffect(() => {
+    const activeUserId = String(user?.id || '').trim();
+    if (!activeUserId || !pb?.authStore?.token) return;
+    let cancelled = false;
+
+    const loadServerNotifs = async () => {
+      const items = await fetchServerInAppNotifications();
+      if (cancelled || items.length === 0) return;
+      setNotifications((prev) => {
+        const seen = new Set(items.map((i) => i.id));
+        const kept = prev.filter((p) => !seen.has(p.id));
+        return [
+          ...items.map((i) => ({
+            id: i.id,
+            title: i.title,
+            message: i.message,
+            time: i.time,
+            read: i.read,
+          })),
+          ...kept,
+        ].slice(0, 40);
+      });
+    };
+
+    loadServerNotifs();
+    const interval = setInterval(loadServerNotifs, 15000);
+    window.addEventListener('naznet_users_updated', loadServerNotifs);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      window.removeEventListener('naznet_users_updated', loadServerNotifs);
+    };
+  }, [user?.id]);
+
   // Local event sync for invoice status flips (no global unfiltered Realtime listener on `invoices`)
   useEffect(() => {
     const activeUserId = user?.id ? String(user.id) : '';
@@ -2385,16 +2663,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       if (row && !error) {
+        const reqSeq = ++userFetchSeqRef.current;
         localStorage.setItem('naznet_user_id', String(row.id));
         localStorage.removeItem('naznet_user_is_merchant');
         localStorage.removeItem('naznet_active_merchant_id');
 
-        const [calculatedBal, merchantStatus, acc, ensuredRefCode] = await Promise.all([
-          fetchUserCalculatedBalance(row.id),
+        const [serverBalances, merchantStatus, acc, ensuredRefCode] = await Promise.all([
+          fetchWalletBalancesAndSettings().catch(() => null),
           fetchUserMerchantStatusFromSupabase(row.id),
           pbEnsureUniqueAccountNumber(row),
           pbEnsureUniqueReferralCode(row),
         ]);
+
+        // Discard stale slower request if a newer user fetch already started
+        if (reqSeq < userFetchSeqRef.current) {
+          return;
+        }
+
+        // Single Source of Truth: prefer server `/api/wallet/balances` values; never compute/patch balances client-side
+        const serverBalVer = Number(serverBalances?.balanceVersion || 0) || Date.now();
+        const canApplyBalance = serverBalVer >= balanceVersionRef.current;
+        if (canApplyBalance) balanceVersionRef.current = serverBalVer;
+
+        const serverVtuBalance = serverBalances?.success
+          ? Math.max(0, Math.round(Number(serverBalances.vtuBalance || 0)))
+          : Number.isFinite(Number(row.wallet_balance))
+          ? Math.max(0, Math.round(Number(row.wallet_balance)))
+          : undefined;
+        const serverEasyBuyBalance = serverBalances?.success
+          ? Math.max(0, Math.round(Number(serverBalances.easyBuyBalance || 0)))
+          : Number.isFinite(Number(row.easybuy_balance))
+          ? Math.max(0, Math.round(Number(row.easybuy_balance)))
+          : undefined;
+        const serverStars =
+          serverBalances?.success && serverBalances.stars
+            ? Math.max(1, Math.min(5, Math.floor(serverBalances.stars)))
+            : Number.isFinite(Number(row.stars)) && Number(row.stars) >= 1
+            ? Math.max(1, Math.min(5, Math.floor(Number(row.stars))))
+            : undefined;
+        const serverStarLevel =
+          (serverBalances?.success && serverBalances.starLevel) ||
+          (row.star_level ? String(row.star_level).trim() : undefined);
+
+        const calculatedBal =
+          serverVtuBalance !== undefined ? serverVtuBalance : 0;
 
         // Fetch live referral summary from PocketBase (also self-heals users.referral_earnings & Home commission balance)
         const liveRefSummary = await fetchUserReferralSummaryFromSupabase(
@@ -2402,21 +2714,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ensuredRefCode
         ).catch(() => null);
 
-        if (liveRefSummary && Array.isArray(liveRefSummary.referrals)) {
-          setReferrals(liveRefSummary.referrals);
+        if (reqSeq < userFetchSeqRef.current) {
+          return;
         }
 
-        if (
-          row.wallet_balance === undefined ||
-          row.wallet_balance === null ||
-          Math.abs(Number(row.wallet_balance) - calculatedBal) > 0.01
-        ) {
-          supabase
-            .from('users')
-            .update({ wallet_balance: calculatedBal })
-            .eq('id', row.id)
-            .then(() => undefined)
-            .catch(() => undefined);
+        if (liveRefSummary && Array.isArray(liveRefSummary.referrals)) {
+          setReferrals(liveRefSummary.referrals);
         }
 
         updateUserBalance(acc, calculatedBal);
@@ -2466,7 +2769,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             fullName: resolvedFullName || prev.fullName,
             email: resolvedEmail || prev.email,
             phoneNumber: resolvedPhone || prev.phoneNumber,
-            walletBalance: calculatedBal,
+            walletBalance:
+              canApplyBalance && serverVtuBalance !== undefined
+                ? serverVtuBalance
+                : prev.walletBalance,
+            easyBuyBalance:
+              canApplyBalance && serverEasyBuyBalance !== undefined
+                ? serverEasyBuyBalance
+                : prev.easyBuyBalance,
+            stars:
+              canApplyBalance && serverStars !== undefined
+                ? serverStars
+                : prev.stars,
+            starLevel:
+              canApplyBalance && serverStarLevel
+                ? serverStarLevel
+                : prev.starLevel,
+            qualifyingTxCount:
+              canApplyBalance && serverBalances?.qualifyingTxCount !== undefined
+                ? serverBalances.qualifyingTxCount
+                : prev.qualifyingTxCount,
+            balanceVersion: canApplyBalance ? serverBalVer : prev.balanceVersion,
             walletId: resolvedWalletId || prev.walletId,
             referralBalance: resolvedRefBal,
             totalReferralEarnings: resolvedRefBal,
@@ -2642,113 +2965,147 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     fetchSupabaseUserData();
   }, [fetchSupabaseUserData]);
 
-  // Real-time listener for current user balance (works for both 15-char PocketBase IDs and UUIDs)
+  // Real-time PocketBase SSE listener scoped strictly to the signed-in user record (`users/{id}`)
+  // and matching `transactions` records so balances, EasyBuy balance, and stars update instantly everywhere.
   useEffect(() => {
     if (!user.id || user.id.startsWith('user-ahmad') || !isValidUuid(String(user.id))) return;
 
-    const channel = supabase
-      .channel(`realtime-user-tx-${user.id}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'transactions',
-          filter: `user_id=eq.${user.id}`,
-        },
-        async () => {
-          const freshBal = await fetchUserCalculatedBalance(user.id);
-          const accKey = user.virtualAccountWema?.accountNumber || user.phoneNumber || user.id;
-          if (accKey) updateUserBalance(accKey, freshBal);
-          if (user.phoneNumber) updateUserBalance(user.phoneNumber, freshBal);
-          setUser((prev) => ({ ...prev, walletBalance: freshBal }));
-        }
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'users',
-          filter: `id=eq.${user.id}`,
-        },
-        async (payload) => {
-          if (payload.new && typeof payload.new === 'object') {
-            const updated = payload.new as Record<string, unknown>;
-            const merchantStatus = await fetchUserMerchantStatusFromSupabase(user.id);
-            const liveFrozen = isUserRowFrozen(updated);
-            const liveFrozenReason = updated.frozen_reason ? String(updated.frozen_reason) : undefined;
-            const liveAccountStatus = String(
-              updated.account_status || (liveFrozen ? 'frozen' : 'active')
-            ).toLowerCase();
+    const targetUserId = String(user.id);
+    let active = true;
+    const unsubs: Array<() => void> = [];
 
-            setUser((prev) => {
-              const nextPsNum = String(updated.paystack_account_number || prev.paystack_account_number || '').trim();
-              const nextPsBank = String(updated.paystack_bank_name || prev.paystack_bank_name || '').trim();
-              const nextPsName = String(updated.paystack_account_name || prev.paystack_account_name || '').trim();
-              return {
-                ...prev,
-                referralBalance: updated.referral_balance !== undefined ? Number(updated.referral_balance) : prev.referralBalance,
-                paystack_account_number: nextPsNum,
-                paystack_bank_name: nextPsBank,
-                paystack_account_name: nextPsName,
-                virtualAccountWema: {
-                  accountNumber: nextPsNum,
-                  bankName: nextPsBank,
-                  accountName: nextPsName || prev.virtualAccountWema.accountName,
-                },
-              isMerchant: merchantStatus.isMerchant,
-              hasBusiness: merchantStatus.hasBusiness,
-              role: merchantStatus.role,
-              merchantId: merchantStatus.merchantId,
-              shopName: merchantStatus.shopName,
-              businessCategory: merchantStatus.businessCategory,
-              cacRcNumber: merchantStatus.cacRcNumber,
-              isFrozen: liveFrozen,
-              frozenReason: liveFrozenReason,
-                accountStatus: liveAccountStatus,
-              };
-            });
+    // 1. Direct PocketBase record subscription on `users/{id}`
+    pb.collection('users')
+      .subscribe(targetUserId, async (e) => {
+        if (!active || !e?.record) return;
+        const updated = e.record as Record<string, any>;
+        const rtVer = Date.now();
+        balanceVersionRef.current = rtVer;
 
-            if (liveFrozen) {
-              setCurrentScreen((prevScreen) =>
-                prevScreen === 'admin' || prevScreen === 'staff_login' || prevScreen === 'auth'
-                  ? prevScreen
-                  : 'frozen'
-              );
-            } else {
-              setCurrentScreen((prevScreen) => (prevScreen === 'frozen' ? 'home' : prevScreen));
-            }
-          }
-        }
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'shops',
-          filter: `owner_id=eq.${user.id}`,
-        },
-        async () => {
-          const merchantStatus = await fetchUserMerchantStatusFromSupabase(user.id);
-          setUser((prev) => ({
+        const hasRtVtu =
+          updated.wallet_balance !== undefined &&
+          updated.wallet_balance !== null &&
+          updated.wallet_balance !== '' &&
+          Number.isFinite(Number(updated.wallet_balance));
+        const hasRtEasyBuy =
+          updated.easybuy_balance !== undefined &&
+          updated.easybuy_balance !== null &&
+          updated.easybuy_balance !== '' &&
+          Number.isFinite(Number(updated.easybuy_balance));
+        const hasRtStars =
+          updated.stars !== undefined &&
+          updated.stars !== null &&
+          Number.isFinite(Number(updated.stars)) &&
+          Number(updated.stars) >= 1;
+
+        const liveFrozen = isUserRowFrozen(updated);
+        const liveFrozenReason = updated.frozen_reason ? String(updated.frozen_reason) : undefined;
+        const liveAccountStatus = String(
+          updated.account_status || (liveFrozen ? 'frozen' : 'active')
+        ).toLowerCase();
+
+        setUser((prev) => {
+          if (String(prev.id) !== targetUserId) return prev;
+          const nextPsNum = String(updated.paystack_account_number || prev.paystack_account_number || '').trim();
+          const nextPsBank = String(updated.paystack_bank_name || prev.paystack_bank_name || '').trim();
+          const nextPsName = String(updated.paystack_account_name || prev.paystack_account_name || '').trim();
+          const nextVtu = hasRtVtu ? Math.max(0, Math.round(Number(updated.wallet_balance))) : prev.walletBalance;
+          const nextEasyBuy = hasRtEasyBuy
+            ? Math.max(0, Math.round(Number(updated.easybuy_balance)))
+            : prev.easyBuyBalance;
+          const nextStars = hasRtStars
+            ? Math.max(1, Math.min(5, Math.floor(Number(updated.stars))))
+            : prev.stars;
+          const nextStarLevel = updated.star_level
+            ? String(updated.star_level).trim()
+            : prev.starLevel;
+          return {
             ...prev,
-            isMerchant: merchantStatus.isMerchant,
-            hasBusiness: merchantStatus.hasBusiness,
-            role: merchantStatus.role,
-            merchantId: merchantStatus.merchantId,
-            shopName: merchantStatus.shopName,
-            businessCategory: merchantStatus.businessCategory,
-            cacRcNumber: merchantStatus.cacRcNumber,
-          }));
+            walletBalance: nextVtu,
+            easyBuyBalance: nextEasyBuy,
+            stars: nextStars,
+            starLevel: nextStarLevel,
+            qualifyingTxCount:
+              updated.total_transactions !== undefined && Number.isFinite(Number(updated.total_transactions))
+                ? Math.max(0, Math.floor(Number(updated.total_transactions)))
+                : prev.qualifyingTxCount,
+            balanceVersion: rtVer,
+            saleCredit: prev.saleCredit
+              ? {
+                  ...prev.saleCredit,
+                  ...(hasRtEasyBuy ? { easyBuyBalance: nextEasyBuy! } : {}),
+                  ...(hasRtStars ? { stars: nextStars!, starLevel: nextStarLevel } : {}),
+                  balanceVersion: rtVer,
+                }
+              : prev.saleCredit,
+            referralBalance:
+              updated.referral_balance !== undefined
+                ? Number(updated.referral_balance)
+                : prev.referralBalance,
+            paystack_account_number: nextPsNum,
+            paystack_bank_name: nextPsBank,
+            paystack_account_name: nextPsName,
+            virtualAccountWema: {
+              accountNumber: nextPsNum,
+              bankName: nextPsBank,
+              accountName: nextPsName || prev.virtualAccountWema.accountName,
+            },
+            isFrozen: liveFrozen,
+            frozenReason: liveFrozenReason,
+            accountStatus: liveAccountStatus,
+          };
+        });
+
+        // Also refetch canonical EasyBuy credit/orders summary when easybuy_balance or stars change
+        if (hasRtEasyBuy || hasRtStars) {
+          refreshSaleCredit().catch(() => {});
         }
-      )
-      .subscribe();
+
+        if (liveFrozen) {
+          setCurrentScreen((prevScreen) =>
+            prevScreen === 'admin' || prevScreen === 'staff_login' || prevScreen === 'auth'
+              ? prevScreen
+              : 'frozen'
+          );
+        } else {
+          setCurrentScreen((prevScreen) => (prevScreen === 'frozen' ? 'home' : prevScreen));
+        }
+      })
+      .then((unsub) => {
+        if (!active) {
+          try {
+            unsub();
+          } catch {}
+        } else {
+          unsubs.push(unsub);
+        }
+      })
+      .catch(() => {
+        // Fallback polling handled by user actions & pull-to-refresh
+      });
+
+    // 2. Listen to `transactions` events strictly filtered client-side to this user_id
+    pb.collection('transactions')
+      .subscribe('*', (e) => {
+        if (!active || !e?.record) return;
+        if (String(e.record.user_id || '') !== targetUserId) return;
+        refreshAllBalancesFromServer({ force: true }).catch(() => {});
+      })
+      .then((unsub) => {
+        if (!active) {
+          try {
+            unsub();
+          } catch {}
+        } else {
+          unsubs.push(unsub);
+        }
+      })
+      .catch(() => {});
 
     const handleMerchantUpdated = async () => {
-      if (!user.id) return;
+      if (!active || !user.id) return;
       const merchantStatus = await fetchUserMerchantStatusFromSupabase(user.id);
+      if (!active) return;
       setUser((prev) => ({
         ...prev,
         isMerchant: merchantStatus.isMerchant,
@@ -2763,10 +3120,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     window.addEventListener('naznet_merchants_updated', handleMerchantUpdated);
 
     return () => {
-      supabase.removeChannel(channel);
+      active = false;
+      unsubs.forEach((fn) => {
+        try {
+          fn();
+        } catch {}
+      });
       window.removeEventListener('naznet_merchants_updated', handleMerchantUpdated);
     };
-  }, [user.id, user.phoneNumber, user.virtualAccountWema?.accountNumber]);
+  }, [user.id, refreshAllBalancesFromServer, refreshSaleCredit]);
 
   // PocketBase Auth Login (Native pb.collection('users').authWithPassword)
   const loginWithSupabase = async (
@@ -3340,6 +3702,111 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     window.dispatchEvent(new CustomEvent('naznet_users_updated'));
   };
 
+  // Keep local UI session strictly aligned with the PocketBase auth token.
+  const logoutFromSupabaseRef = useRef(logoutFromSupabase);
+  logoutFromSupabaseRef.current = logoutFromSupabase;
+  const handlingAuthExpiryRef = useRef(false);
+
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      if (handlingAuthExpiryRef.current) return;
+      handlingAuthExpiryRef.current = true;
+      Promise.resolve(logoutFromSupabaseRef.current()).finally(() => {
+        setTimeout(() => {
+          handlingAuthExpiryRef.current = false;
+        }, 1200);
+      });
+    };
+    window.addEventListener('naznet_auth_expired', handleAuthExpired);
+    return () => {
+      window.removeEventListener('naznet_auth_expired', handleAuthExpired);
+    };
+  }, []);
+
+  useEffect(() => {
+    const activeId = String(user?.id || '').trim();
+    const nonCustomerScreens = [
+      'auth',
+      'splash',
+      'admin',
+      'admin_migration',
+      'staff_login',
+      'staff_dashboard',
+      'easybuy_staff_login',
+    ];
+    if (!activeId || nonCustomerScreens.includes(currentScreen) || isAuthLoading) return;
+
+    let cancelled = false;
+    const ensureLivePbSession = async () => {
+      let token = String(pb?.authStore?.token || '').trim();
+      if (!token) {
+        try {
+          const raw = window.localStorage.getItem('pocketbase_auth');
+          if (raw) {
+            const parsed = JSON.parse(raw) as { token?: string; record?: any; model?: any };
+            const storedToken = String(parsed?.token || '').trim();
+            if (storedToken) {
+              pb.authStore.save(storedToken, parsed?.record || parsed?.model || null);
+              token = storedToken;
+            }
+          }
+        } catch {
+          // ignore storage parse failure
+        }
+      }
+
+      if (!token) {
+        if (!cancelled && !handlingAuthExpiryRef.current) {
+          handlingAuthExpiryRef.current = true;
+          Promise.resolve(logoutFromSupabaseRef.current()).finally(() => {
+            setTimeout(() => {
+              handlingAuthExpiryRef.current = false;
+            }, 1200);
+          });
+        }
+        return;
+      }
+
+      let needsRefresh = !pb.authStore.isValid;
+      if (!needsRefresh) {
+        try {
+          const parts = token.split('.');
+          if (parts.length === 3) {
+            const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+            const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+            const payload = JSON.parse(atob(padded)) as { exp?: number };
+            if (typeof payload?.exp === 'number') {
+              needsRefresh = payload.exp <= Math.floor(Date.now() / 1000) + 10 * 60;
+            }
+          }
+        } catch {
+          needsRefresh = true;
+        }
+      }
+
+      if (!needsRefresh) return;
+
+      try {
+        await runPbRequest((client) => client.collection('users').authRefresh());
+      } catch (err: any) {
+        const status = Number(err?.status ?? 0);
+        if (!cancelled && (status === 401 || status === 403) && !handlingAuthExpiryRef.current) {
+          handlingAuthExpiryRef.current = true;
+          Promise.resolve(logoutFromSupabaseRef.current()).finally(() => {
+            setTimeout(() => {
+              handlingAuthExpiryRef.current = false;
+            }, 1200);
+          });
+        }
+      }
+    };
+
+    ensureLivePbSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id, currentScreen, isAuthLoading]);
+
   // Profile update
   const updateUserProfile = async (data: {
     fullName?: string;
@@ -3817,16 +4284,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, error: txErr.message };
       }
 
-      // Recalculate balance and persist updated wallet_balance directly to PocketBase `users`
-      const calculatedBalance = await fetchUserCalculatedBalance(resolved.id);
-      try {
-        await supabase
-          .from('users')
-          .update({ wallet_balance: calculatedBalance })
-          .eq('id', resolved.id);
-      } catch {
-        // non-blocking
-      }
+      // Refetch canonical balance from the server (never patch users.wallet_balance from client math)
+      const serverSnap = await refreshAllBalancesFromServer({ force: true });
+      const calculatedBalance =
+        serverSnap?.vtuBalance ?? (await fetchUserCalculatedBalance(resolved.id));
 
       return { success: true, calculatedBalance, userId: resolved.id };
     } catch (err: any) {
@@ -3990,16 +4451,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { success: false, error: insertErr.message || 'Database recording error' };
       }
 
-      // 4. Re-fetch balance AFTER insert and persist updated wallet_balance to PocketBase `users`
-      const freshBalance = await fetchUserCalculatedBalance(dbUser.id);
-      try {
-        await supabase
-          .from('users')
-          .update({ wallet_balance: freshBalance })
-          .eq('id', dbUser.id);
-      } catch {
-        // non-blocking
-      }
+      // 4. Refetch canonical server balance AFTER insert (never write client-computed wallet_balance to PB)
+      const freshSnap = await refreshAllBalancesFromServer({ force: true });
+      const freshBalance = freshSnap?.vtuBalance ?? (await fetchUserCalculatedBalance(dbUser.id));
 
       setUser((prev) => ({
         ...prev,
@@ -5069,9 +5523,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         })
         .then(async ({ error }) => {
           if (!error) {
-            const freshBal = await fetchUserCalculatedBalance(user.id);
-            setUser((prev) => ({ ...prev, walletBalance: freshBal }));
-            await supabase.from('users').update({ wallet_balance: freshBal }).eq('id', user.id);
+            await refreshAllBalancesFromServer({ force: true });
             fetchUserTransactionsFromSupabase(user.id, user.phoneNumber);
           }
         });
@@ -5250,6 +5702,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         goBack,
         user,
         refreshSaleCredit,
+        refreshAllBalancesFromServer,
         isBalanceHidden,
         toggleBalanceVisibility,
         isPaystackTestMode,

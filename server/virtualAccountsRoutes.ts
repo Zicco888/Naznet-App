@@ -1650,10 +1650,18 @@ export function registerVirtualAccountsRoutes(app: Express, deps: VirtualAccount
         ? `${params.titleOverride} • Amount: ₦${calc.grossAmount.toLocaleString()} • Ref: ${cleanRef}${sessionSuffix}${adminSuffix}`
         : `Paystack ${params.adminActor ? 'Manual Credit' : channel === 'card' ? 'Checkout Payment' : 'Auto-Credit'} • Amount: ₦${calc.grossAmount.toLocaleString()} | Credited: ₦${calc.netAmount.toLocaleString()}${calc.feeAbsorbed ? ' (Fee Absorbed by Naznet)' : ` | Fee: ₦${calc.fee.toLocaleString()}`}${targetUser.accountNumber ? ` • Acc: ${targetUser.accountNumber}` : ''}${sessionSuffix}${adminSuffix}`;
 
+      const beforeBalInfo = await deps
+        .getServerUserMainBalance(targetUser.userId, params.suToken, params.userToken)
+        .catch(() => null);
+      const depositBalanceBefore = Math.max(0, Number(beforeBalInfo?.balance ?? 0));
+      const depositBalanceAfter = depositBalanceBefore + calc.netAmount;
+
       const txPayload: Record<string, any> = {
         user_id: targetUser.userId,
         user_phone: targetUser.phone || '',
-        type: 'deposit',
+        type: 'DEPOSIT',
+        direction: 'CREDIT',
+        wallet: 'vtu',
         method: params.adminActor ? 'Admin Manual Credit' : 'Paystack',
         category: 'deposit',
         service: txService,
@@ -1665,7 +1673,14 @@ export function registerVirtualAccountsRoutes(app: Express, deps: VirtualAccount
         provider_cost: params.adminActor ? 0 : calc.gatewayFee,
         status: 'success',
         reference: cleanRef,
+        idempotency_key: cleanRef,
+        balance_before: depositBalanceBefore,
+        balance_after: depositBalanceAfter,
         metadata: {
+          wallet: 'vtu',
+          idempotency_key: cleanRef,
+          balance_before: depositBalanceBefore,
+          balance_after: depositBalanceAfter,
           method: params.adminActor ? 'Admin Manual Credit' : 'Paystack',
           event_type: params.eventType || 'wallet_funding',
           channel,
@@ -2975,6 +2990,13 @@ export function registerVirtualAccountsRoutes(app: Express, deps: VirtualAccount
           ''
       ).trim();
 
+      const receiverBeforeBalInfo = await deps
+        .getServerUserMainBalance(recipient.id, authTok)
+        .catch(() => null);
+      const receiverCurrentBal = Math.max(0, Number(receiverBeforeBalInfo?.balance ?? 0));
+      const expectedSenderAfter = Math.max(0, senderCurrentBal - Math.abs(amount));
+      const expectedReceiverAfter = receiverCurrentBal + Math.abs(amount);
+
       // 1. Insert Sender Debit transaction (atomic step 1)
       const senderTxRes = await fetch(`${pbBase}/api/collections/transactions/records`, {
         method: 'POST',
@@ -2982,15 +3004,35 @@ export function registerVirtualAccountsRoutes(app: Express, deps: VirtualAccount
         body: JSON.stringify({
           user_id: authUser.id,
           user_phone: authUser.phone || '',
-          type: 'Naznet P2P',
-          service: 'Naznet Account Transfer',
-          details: `Transfer ₦${amount.toLocaleString('en-NG')} to ${recipient.name} (${recipient.accountNumber})`,
-          amount: -Math.abs(amount),
+          type: 'TRANSFER_OUT',
+          direction: 'DEBIT',
+          wallet: 'vtu',
+          category: 'transfer',
+          title: `Transfer Out - ${recipient.name}`,
+          service: 'Transfer',
+          details: `To ${recipient.name} (${recipient.accountNumber}) • Ref: ${transferRef}`,
+          amount: Math.abs(amount),
           profit: 0,
           provider_cost: 0,
           status: 'success',
           reference: transferRef,
+          idempotency_key: `${transferRef}:out`,
+          balance_before: senderCurrentBal,
+          balance_after: expectedSenderAfter,
           method: 'Naznet Wallet',
+          metadata: {
+            wallet: 'vtu',
+            idempotency_key: `${transferRef}:out`,
+            balance_before: senderCurrentBal,
+            balance_after: expectedSenderAfter,
+            transfer_kind: 'p2p_vtu',
+            direction: 'out',
+            sender_id: authUser.id,
+            sender_name: authUser.name,
+            receiver_id: recipient.id,
+            receiver_name: recipient.name,
+            receiver_uid: recipient.accountNumber,
+          },
           created_at: nowIso,
         }),
       });
@@ -3013,15 +3055,35 @@ export function registerVirtualAccountsRoutes(app: Express, deps: VirtualAccount
         body: JSON.stringify({
           user_id: recipient.id,
           user_phone: recipient.phone || '',
-          type: 'Naznet P2P',
-          service: 'Naznet Transfer Received',
-          details: `Received ₦${amount.toLocaleString('en-NG')} from ${authUser.name} (${senderAcct})`,
+          type: 'TRANSFER_IN',
+          direction: 'CREDIT',
+          wallet: 'vtu',
+          category: 'transfer',
+          title: `Transfer In - ${authUser.name}`,
+          service: 'Transfer',
+          details: `From ${authUser.name} (${senderAcct}) • Ref: ${transferRef}`,
           amount: Math.abs(amount),
           profit: 0,
           provider_cost: 0,
           status: 'success',
           reference: transferRef,
+          idempotency_key: `${transferRef}:in`,
+          balance_before: receiverCurrentBal,
+          balance_after: expectedReceiverAfter,
           method: 'Naznet Wallet',
+          metadata: {
+            wallet: 'vtu',
+            idempotency_key: `${transferRef}:in`,
+            balance_before: receiverCurrentBal,
+            balance_after: expectedReceiverAfter,
+            transfer_kind: 'p2p_vtu',
+            direction: 'in',
+            sender_id: authUser.id,
+            sender_name: authUser.name,
+            sender_uid: senderAcct,
+            receiver_id: recipient.id,
+            receiver_name: recipient.name,
+          },
           created_at: nowIso,
         }),
       });

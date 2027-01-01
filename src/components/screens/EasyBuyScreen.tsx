@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { PhoneStatusBar } from '../common/PhoneStatusBar';
 import { BottomNav } from '../common/BottomNav';
@@ -119,7 +119,13 @@ export const EasyBuyScreen: React.FC = () => {
     fetchSupabaseUserData,
     fetchUserTransactionsFromSupabase,
     refreshSaleCredit,
+    refreshAllBalancesFromServer,
   } = useApp();
+  const loadSeqRef = useRef<number>(0);
+  const ebMainRef = useRef<HTMLElement | null>(null);
+  const ebTouchStartYRef = useRef<number | null>(null);
+  const [ebPullDistance, setEbPullDistance] = useState(0);
+  const [ebPullRefreshing, setEbPullRefreshing] = useState(false);
   const isGuest = !isUserAuthenticated(user);
 
   // Top-level screen section: shopping/loans vs My Orders & Payments
@@ -329,10 +335,16 @@ export const EasyBuyScreen: React.FC = () => {
     return { activeOrders: active, completedOrders: completed };
   }, [canonicalLoans]);
 
-  // Wallet 2 ONLY (EasyBuy Balance funded by Monnify Bank Transfer — NEVER touches Naznet Balance!)
+  // Wallet 2 ONLY (EasyBuy Balance from ONE server source of truth: users.easybuy_balance)
   const effectiveEasyBuyBalance = Math.max(
     0,
-    Number(saleCredit?.easyBuyBalance ?? liveEasyBuyBalance ?? 0) || 0
+    Math.round(
+      Number(
+        typeof user?.easyBuyBalance === 'number'
+          ? user.easyBuyBalance
+          : saleCredit?.easyBuyBalance ?? liveEasyBuyBalance ?? 0
+      ) || 0
+    )
   );
 
   const notify = (msg: string, type: 'ok' | 'err' = 'ok') => {
@@ -342,22 +354,24 @@ export const EasyBuyScreen: React.FC = () => {
     }, type === 'err' ? 5000 : 3500);
   };
 
-  // Live Star Rating & Cumulative Remaining Goods Credit from ONE Single Source of Truth (user.saleCredit)
-  const fallbackStarInfo = useMemo(
-    () => getUserStars({ totalTransactions: transactions.length }),
-    [transactions.length]
-  );
+  // Live Star Rating & Cumulative Remaining Goods Credit from ONE Server Field (`users.stars` / `users.star_level`)
   const userStars = isGuest
     ? 0
-    : Math.max(1, Math.min(5, Number(saleCredit?.stars ?? fallbackStarInfo.stars) || 1));
+    : Math.max(
+        1,
+        Math.min(5, Math.floor(Number(user?.stars ?? saleCredit?.stars ?? 1) || 1))
+      );
   const starInfo = useMemo(() => {
     const clamped = Math.max(1, Math.min(5, userStars || 1)) as StarTier;
+    const serverLevel = user?.starLevel || saleCredit?.starLevel || STAR_LEVEL_BY_RATING[clamped] || 'BEGINNER';
     return {
-      ...fallbackStarInfo,
       stars: clamped,
-      level: STAR_LEVEL_BY_RATING[clamped] || fallbackStarInfo.level,
+      level: serverLevel,
+      totalTransactions: Math.max(0, Math.floor(Number(user?.qualifyingTxCount ?? 0))),
+      nextStarAt: null as number | null,
+      progressPercent: 100,
     };
-  }, [userStars, fallbackStarInfo]);
+  }, [userStars, user?.starLevel, user?.qualifyingTxCount, saleCredit?.starLevel]);
 
   const userLoanLimit = useMemo(() => {
     if (isGuest) return null;
@@ -440,24 +454,29 @@ export const EasyBuyScreen: React.FC = () => {
   }, [isGuest, allowedDurationsForUser, enabledDurations]);
 
   const loadData = async () => {
+    const seq = ++loadSeqRef.current;
     setSettings(getEasyBuySettings());
     setInventoryLoading(true);
     const productsRes = await fetchEasyBuyProductsFromDb({ adminAll: false });
-    if (productsRes.ok) {
-      setInventory(productsRes.products);
-      setInventoryError(null);
-    } else {
-      setInventory([]);
-      setInventoryError(productsRes.error || 'Could not load EasyBuy products from DB.');
+    if (seq === loadSeqRef.current) {
+      if (productsRes.ok) {
+        setInventory(productsRes.products);
+        setInventoryError(null);
+      } else {
+        setInventory([]);
+        setInventoryError(productsRes.error || 'Could not load EasyBuy products from DB.');
+      }
+      setInventoryLoading(false);
     }
-    setInventoryLoading(false);
 
     if (isGuest || !user?.id) {
-      setMyApplications([]);
-      setMyLoans([]);
-      setLiveEasyBuyBalance(0);
-      setEasyBuyWalletSnap(null);
-      setMonnifyAccount(null);
+      if (seq === loadSeqRef.current) {
+        setMyApplications([]);
+        setMyLoans([]);
+        setLiveEasyBuyBalance(0);
+        setEasyBuyWalletSnap(null);
+        setMonnifyAccount(null);
+      }
       return;
     }
 
@@ -466,6 +485,8 @@ export const EasyBuyScreen: React.FC = () => {
       fetchMyEasyBuyOrdersFromServer(),
       fetchMyEasyBuyWalletSnapshot(),
     ]);
+    // Discard stale out-of-order response so newer balance/orders are never overwritten
+    if (seq !== loadSeqRef.current) return;
     if (res.ok) {
       setMyApplications(res.applications);
       setMyLoans(sanitizeEasyBuyLoanList(res.orders));
@@ -1027,16 +1048,18 @@ export const EasyBuyScreen: React.FC = () => {
       return;
     }
 
-    if (typeof res.newEasyBuyBalance === 'number') {
-      setLiveEasyBuyBalance(res.newEasyBuyBalance);
-    }
+    // Refetch authoritative server balances BEFORE notifying success
+    await Promise.all([
+      refreshAllBalancesFromServer({ force: true }),
+      loadData(),
+      syncWalletAndTransactions(),
+    ]);
     setConfirmPayModal(null);
     notify(
       res.completed
         ? `EasyBuy Completed 🎉 — ${loan.productName} is fully paid! Goods Credit restored.`
         : res.message || `₦${amount.toLocaleString()} paid from EasyBuy Balance!`
     );
-    await Promise.all([loadData(), refreshSaleCredit?.(), syncWalletAndTransactions()]);
   };
 
   const handleSelectActiveUnionToShop = (union: EasyBuyUnion) => {
@@ -1207,8 +1230,51 @@ export const EasyBuyScreen: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Content Area */}
-      <main className="flex-1 overflow-y-auto pb-24 scrollbar-none">
+      {/* Main Content Area (supports pull-to-refresh forcing fresh server fetch) */}
+      <main
+        ref={ebMainRef}
+        className="flex-1 overflow-y-auto pb-24 scrollbar-none"
+        onTouchStart={(e) => {
+          if (ebMainRef.current && ebMainRef.current.scrollTop <= 2) {
+            ebTouchStartYRef.current = e.touches[0]?.clientY ?? null;
+          } else {
+            ebTouchStartYRef.current = null;
+          }
+        }}
+        onTouchMove={(e) => {
+          if (ebTouchStartYRef.current === null || ebPullRefreshing) return;
+          const dy = (e.touches[0]?.clientY ?? 0) - ebTouchStartYRef.current;
+          if (dy > 0 && ebMainRef.current && ebMainRef.current.scrollTop <= 2) {
+            setEbPullDistance(Math.min(72, Math.round(dy * 0.55)));
+          }
+        }}
+        onTouchEnd={async () => {
+          if (ebPullDistance >= 52 && !ebPullRefreshing) {
+            setEbPullRefreshing(true);
+            try {
+              await Promise.all([refreshAllBalancesFromServer({ force: true }), loadData()]);
+            } finally {
+              setEbPullRefreshing(false);
+              setEbPullDistance(0);
+            }
+          } else {
+            setEbPullDistance(0);
+          }
+          ebTouchStartYRef.current = null;
+        }}
+      >
+        {(ebPullDistance > 8 || ebPullRefreshing) && (
+          <div className="flex items-center justify-center gap-1.5 py-2 text-[11px] font-bold text-purple-300">
+            <RefreshCw className={`w-3.5 h-3.5 ${ebPullRefreshing ? 'animate-spin' : ''}`} />
+            <span>
+              {ebPullRefreshing
+                ? 'Refreshing live EasyBuy data...'
+                : ebPullDistance >= 52
+                ? 'Release to refresh'
+                : 'Pull to refresh'}
+            </span>
+          </div>
+        )}
         {viewMode === 'browse' ? (
           <div className="p-3 space-y-3">
             {/* Two Top EasyBuy Tabs — Personal EasyBuy | Group Buy */}
@@ -2073,14 +2139,39 @@ export const EasyBuyScreen: React.FC = () => {
                       ? Number(loan.weeklyPayment ?? loan.weeklyAmount ?? 0)
                       : formulaWeekly;
                   const isOverdue = loan.status === 'overdue' || Number(loan.daysOverdue || 0) > 0;
-                  const nextWeekNum = Math.min(wks, loan.paidWeeks + 1);
+                  const nextUnpaidItem = Array.isArray(loan.schedule)
+                    ? loan.schedule.find((s) => {
+                        const rem =
+                          s.amount_remaining !== undefined
+                            ? Number(s.amount_remaining)
+                            : s.paid
+                            ? 0
+                            : Number(s.amount || 0);
+                        return rem > 0;
+                      })
+                    : undefined;
+                  const nextWeekNum = nextUnpaidItem
+                    ? Number(nextUnpaidItem.week)
+                    : Math.min(wks, loan.paidWeeks + 1);
                   const isLastWeek = nextWeekNum >= wks;
-                  const nextPayAmount = isLastWeek ? remaining : Math.min(remaining, weekly);
+                  const nextUnpaidRemaining = nextUnpaidItem
+                    ? Math.max(
+                        0,
+                        Number(
+                          nextUnpaidItem.amount_remaining !== undefined
+                            ? nextUnpaidItem.amount_remaining
+                            : Number(nextUnpaidItem.amount || 0) - Number(nextUnpaidItem.amount_paid || 0)
+                        )
+                      )
+                    : isLastWeek
+                    ? remaining
+                    : Math.min(remaining, weekly);
+                  const nextPayAmount = Math.min(remaining, Math.max(0, nextUnpaidRemaining));
                   const nextDueDisplay = (() => {
-                    if (loan.lastPaymentDate) {
-                      const t = new Date(loan.lastPaymentDate).getTime();
+                    if (nextUnpaidItem?.dueDate) {
+                      const t = new Date(nextUnpaidItem.dueDate).getTime();
                       if (!Number.isNaN(t)) {
-                        return new Date(t + 7 * 24 * 60 * 60 * 1000).toLocaleDateString('en-US');
+                        return new Date(t).toLocaleDateString('en-US');
                       }
                     }
                     if (loan.nextDueDate) {
@@ -2132,10 +2223,8 @@ export const EasyBuyScreen: React.FC = () => {
                         <div className="p-2 rounded-xl bg-rose-950/70 border border-rose-500/60 text-[10px] text-rose-200 flex items-center gap-1.5 font-bold">
                           <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                           <span>
-                            OVERDUE ({loan.daysOverdue || 1} day(s) past due) • ₦1,000/week penalty applied
-                            {Number(loan.penaltyAmount || 0) > 0
-                              ? ` (Total Penalty: ₦${Number(loan.penaltyAmount).toLocaleString()})`
-                              : ''}
+                            OVERDUE ({loan.daysOverdue || 1} day(s) past due) • Amount Due: ₦
+                            {nextPayAmount.toLocaleString()}
                           </span>
                         </div>
                       )}
@@ -2217,8 +2306,9 @@ export const EasyBuyScreen: React.FC = () => {
                             <CreditCard className="w-3.5 h-3.5" />
                           )}
                           <span>
-                            Pay This Week (Wk {nextWeekNum}/{wks}) — ₦
-                            {nextPayAmount.toLocaleString()}
+                            {nextUnpaidItem && Number(nextUnpaidItem.amount_paid || 0) > 0
+                              ? `Pay Remaining (Wk ${nextWeekNum}/${wks}) — ₦${nextPayAmount.toLocaleString()}`
+                              : `Pay This Week (Wk ${nextWeekNum}/${wks}) — ₦${nextPayAmount.toLocaleString()}`}
                           </span>
                         </button>
 
@@ -3313,52 +3403,98 @@ export const EasyBuyScreen: React.FC = () => {
             <div className="p-4 overflow-y-auto space-y-2 scrollbar-none">
               {(scheduleLoan.schedule && scheduleLoan.schedule.length > 0
                 ? scheduleLoan.schedule
-                : Array.from({ length: scheduleLoan.totalWeeks }).map((_, idx) => ({
-                    week: idx + 1,
-                    amount: scheduleLoan.weeklyPayment || scheduleLoan.weeklyAmount,
-                    dueDate: new Date(
-                      (Date.parse(scheduleLoan.approvedDate || scheduleLoan.startDate) || Date.now()) +
-                        (idx + 1) * 7 * 24 * 60 * 60 * 1000
-                    ).toISOString(),
-                    paid: idx < scheduleLoan.paidWeeks,
-                    paidAt: undefined as string | undefined,
-                  }))
+                : Array.from({ length: scheduleLoan.totalWeeks }).map((_, idx) => {
+                    const baseAmt = Number(scheduleLoan.weeklyPayment || scheduleLoan.weeklyAmount || 0);
+                    const isPaid = idx < scheduleLoan.paidWeeks;
+                    return {
+                      week: idx + 1,
+                      amount: baseAmt,
+                      amount_paid: isPaid ? baseAmt : 0,
+                      amount_remaining: isPaid ? 0 : baseAmt,
+                      status: isPaid ? ('PAID' as const) : ('UNPAID' as const),
+                      dueDate: new Date(
+                        (Date.parse(scheduleLoan.approvedDate || scheduleLoan.startDate) || Date.now()) +
+                          (idx + 1) * 7 * 24 * 60 * 60 * 1000
+                      ).toISOString(),
+                      paid: isPaid,
+                      paidAt: undefined as string | undefined,
+                      lastPaidAt: undefined as string | undefined,
+                    };
+                  })
               ).map((item) => {
-                const isItemOverdue = !item.paid && Date.now() > Date.parse(item.dueDate);
+                const amt = Math.max(0, Math.round(Number(item.amount || 0)));
+                const amtPaid =
+                  item.amount_paid !== undefined
+                    ? Math.min(amt, Math.max(0, Math.round(Number(item.amount_paid || 0))))
+                    : item.paid
+                    ? amt
+                    : 0;
+                const amtRemaining =
+                  item.amount_remaining !== undefined
+                    ? Math.max(0, Math.round(Number(item.amount_remaining || 0)))
+                    : Math.max(0, amt - amtPaid);
+                const isPaid = Boolean(item.paid) || amtRemaining <= 0;
+                const isPartial = !isPaid && amtPaid > 0;
+                const isItemOverdue = !isPaid && Date.now() > Date.parse(item.dueDate);
                 return (
                   <div
                     key={item.week}
                     className={`p-2.5 rounded-2xl border flex items-center justify-between gap-2 ${
-                      item.paid
+                      isPaid
                         ? 'bg-emerald-950/30 border-emerald-500/40'
+                        : isPartial && isItemOverdue
+                        ? 'bg-rose-950/40 border-amber-500/60'
+                        : isPartial
+                        ? 'bg-amber-950/35 border-amber-500/50'
                         : isItemOverdue
                         ? 'bg-rose-950/40 border-rose-500/50'
                         : 'bg-[#23143f] border-purple-800/50'
                     }`}
                   >
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-xs font-black text-white">
-                        Week {item.week} — ₦{Number(item.amount || 0).toLocaleString()}
+                        Week {item.week} — ₦{amt.toLocaleString()}
                       </p>
+                      {isPartial ? (
+                        <p className="text-[10px] font-bold text-amber-200 mt-0.5">
+                          Paid ₦{amtPaid.toLocaleString()}, Remaining ₦{amtRemaining.toLocaleString()}
+                          {isItemOverdue ? (
+                            <span className="text-rose-300 font-black"> OVERDUE</span>
+                          ) : null}
+                        </p>
+                      ) : null}
                       <p className="text-[10px] text-purple-300">
                         Due: {new Date(item.dueDate).toLocaleDateString()}
-                        {item.paid && item.paidAt
+                        {isPaid && item.paidAt
                           ? ` • Paid ${new Date(item.paidAt).toLocaleDateString()}`
+                          : isPartial && item.lastPaidAt
+                          ? ` • Last paid ${new Date(item.lastPaidAt).toLocaleDateString()}`
                           : ''}
                       </p>
                     </div>
-                    {item.paid ? (
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-[9px] font-black text-emerald-300 inline-flex items-center gap-1">
+                    {isPaid ? (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-[9px] font-black text-emerald-300 inline-flex items-center gap-1 shrink-0">
                         <CheckCircle2 className="w-3 h-3" />
                         PAID
                       </span>
+                    ) : isPartial ? (
+                      <span
+                        className={`px-2 py-0.5 rounded-full border text-[9px] font-black inline-flex items-center gap-1 shrink-0 ${
+                          isItemOverdue
+                            ? 'bg-rose-600/90 border-amber-400/70 text-white'
+                            : 'bg-amber-500/20 border-amber-500/50 text-amber-200'
+                        }`}
+                      >
+                        <Clock className="w-3 h-3" />
+                        PARTIALLY PAID
+                      </span>
                     ) : isItemOverdue ? (
-                      <span className="px-2 py-0.5 rounded-full bg-rose-600 text-[9px] font-black text-white inline-flex items-center gap-1">
+                      <span className="px-2 py-0.5 rounded-full bg-rose-600 text-[9px] font-black text-white inline-flex items-center gap-1 shrink-0">
                         <AlertTriangle className="w-3 h-3" />
                         OVERDUE
                       </span>
                     ) : (
-                      <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-[9px] font-black text-amber-300 inline-flex items-center gap-1">
+                      <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-[9px] font-black text-amber-300 inline-flex items-center gap-1 shrink-0">
                         <Clock className="w-3 h-3" />
                         UNPAID
                       </span>

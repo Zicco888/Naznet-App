@@ -564,7 +564,7 @@ export const EasyBuyManager: React.FC<EasyBuyManagerProps> = ({ onNotify }) => {
     }
   };
 
-  // Toggle Overdue status on an active EasyBuy order in PocketBase (+₦1,000 penalty when marked overdue)
+  // Toggle Overdue status on an active EasyBuy order in PocketBase (status only — no penalty)
   const handleToggleOverdue = async (loan: EasyBuyLoan) => {
     const res = await adminEasyBuyOrderActionOnServer(loan.id, 'toggle_overdue');
     if (res.success) {

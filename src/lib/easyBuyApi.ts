@@ -752,7 +752,9 @@ export function normalizeServerSaleCredit(raw: any): UserSaleCredit | undefined 
     remainingGoodsPayment,
     goodsCreditAvailable,
     pendingReservedTotal: Math.max(0, Number(raw.pendingReservedTotal ?? 0) || 0),
-    stars: Number(raw.stars ?? 1) || 1,
+    stars: Math.max(1, Math.min(5, Math.floor(Number(raw.stars ?? 1) || 1))),
+    starLevel: raw.starLevel ? String(raw.starLevel).trim() : undefined,
+    balanceVersion: Number(raw.balanceVersion || 0) || Date.now(),
     eligible: Boolean(raw.eligible),
     activeOrdersCount: Math.max(0, Number(raw.activeOrdersCount ?? 0) || 0),
     pendingAppsCount: Math.max(0, Number(raw.pendingAppsCount ?? 0) || 0),
@@ -762,8 +764,15 @@ export function normalizeServerSaleCredit(raw: any): UserSaleCredit | undefined 
   };
 }
 
+let latestSaleCreditVersion = 0;
+
 function broadcastSaleCreditUpdate(saleCredit?: UserSaleCredit) {
   if (typeof window === 'undefined' || !saleCredit) return;
+  const incomingVersion = Number(saleCredit.balanceVersion || 0) || Date.now();
+  if (incomingVersion < latestSaleCreditVersion) {
+    return; // Discard stale out-of-order server response
+  }
+  latestSaleCreditVersion = incomingVersion;
   window.dispatchEvent(new CustomEvent('naznet_sale_credit_updated', { detail: { saleCredit } }));
 }
 
@@ -778,6 +787,9 @@ export interface EasyBuyWalletSnapshot {
   goodsTaken: number;
   remainingGoodsPayment: number;
   stars: number;
+  starLevel?: string;
+  balanceVersion?: number;
+  updatedAt?: string;
   eligible: boolean;
   activeOrdersCount: number;
   pendingAppsCount: number;
@@ -812,6 +824,9 @@ export async function fetchMyEasyBuyWalletSnapshot(): Promise<EasyBuyWalletSnaps
       remainingGoodsPayment:
         saleCredit?.remainingGoodsPayment ?? (Number(data.remainingGoodsPayment ?? 0) || 0),
       stars: saleCredit?.stars ?? (Number(data.stars ?? 1) || 1),
+      starLevel: saleCredit?.starLevel ?? (data.starLevel ? String(data.starLevel) : undefined),
+      balanceVersion: saleCredit?.balanceVersion ?? (Number(data.balanceVersion || 0) || Date.now()),
+      updatedAt: data.updatedAt ? String(data.updatedAt) : undefined,
       eligible: saleCredit?.eligible ?? Boolean(data.eligible),
       activeOrdersCount: saleCredit?.activeOrdersCount ?? (Number(data.activeOrdersCount ?? 0) || 0),
       pendingAppsCount: saleCredit?.pendingAppsCount ?? (Number(data.pendingAppsCount ?? 0) || 0),

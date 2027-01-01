@@ -158,7 +158,7 @@ export interface EasyBuySettings {
   overdueGraceHours: number; // Default 2 hours after each member's own due date/time
   starLimits: EasyBuyStarLimit[];
   priceStarMapping: EasyBuyPriceStarMapping;
-  lateFee: number; // e.g. 1000
+  lateFee: number; // Permanently 0 — overdue penalties removed
   minTransactions: number; // legacy reference
   minSpent: number;
   adminPhones: string[];
@@ -199,7 +199,7 @@ export const DEFAULT_EASYBUY_SETTINGS: EasyBuySettings = {
   overdueGraceHours: 2,
   starLimits: DEFAULT_EASYBUY_STAR_LIMITS,
   priceStarMapping: DEFAULT_PRICE_STAR_MAPPING,
-  lateFee: 1000,
+  lateFee: 0,
   minTransactions: 5,
   minSpent: 5000,
   adminPhones: ['08166874297', '08130000003', '08050000005', '08020000002'],
@@ -424,13 +424,20 @@ export const normalizeEasyBuyProductImages = (
   };
 };
 
+export type EasyBuyInstallmentStatus = 'UNPAID' | 'OVERDUE' | 'PARTIALLY PAID' | 'PAID';
+
 export interface EasyBuyScheduleItem {
   week: number;
   amount: number;
+  amount_paid?: number;
+  amount_remaining?: number;
+  status?: EasyBuyInstallmentStatus;
   dueDate: string;
   paid: boolean;
   paidAt?: string;
+  lastPaidAt?: string;
   txRef?: string;
+  txRefs?: string[];
   penalty?: number;
 }
 
@@ -690,7 +697,7 @@ export const normalizeEasyBuySettings = (raw?: Partial<EasyBuySettings> | null):
     overdueGraceHours,
     starLimits,
     priceStarMapping: { star2Max, star3Max, star4Max, star5Max },
-    lateFee: Math.max(0, Number(base.lateFee ?? DEFAULT_EASYBUY_SETTINGS.lateFee) || 1000),
+    lateFee: 0,
     minTransactions: Math.max(0, Number(base.minTransactions ?? DEFAULT_EASYBUY_SETTINGS.minTransactions) || 5),
     minSpent: Math.max(0, Number(base.minSpent ?? DEFAULT_EASYBUY_SETTINGS.minSpent) || 5000),
     adminPhones: Array.isArray(base.adminPhones) && base.adminPhones.length > 0

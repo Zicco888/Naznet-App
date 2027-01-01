@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -17,6 +18,10 @@ import { registerAdminIntegrationsRoutes } from './server/adminIntegrationsRoute
 import { registerVirtualAccountsRoutes } from './server/virtualAccountsRoutes.ts';
 import { registerWithdrawalRoutes } from './server/withdrawalRoutes.ts';
 import {
+  registerWalletTransferSwapRoutes,
+  pushServerInAppNotification,
+} from './server/walletTransferSwapRoutes.ts';
+import {
   registerStarLevelsRoutes,
   computeStarFromLevels,
   getCachedStarLevels,
@@ -31,6 +36,7 @@ import {
   registerMonnifyEasyBuyRoutes,
   getServerUserEasyBuyBalance,
   applyServerUserEasyBuyBalanceTransaction,
+  getMonnifyEasyBuyLedgerSnapshotForAudit,
   type ServerUserSaleCredit,
 } from './server/monnifyEasyBuyRoutes.ts';
 
@@ -6843,11 +6849,18 @@ export function createApp() {
 
       const statusLower = String(t.status || '').trim().toLowerCase();
       const txType = String(t.type || '').trim().toLowerCase();
+      const txWallet = String(t?.wallet || t?.metadata?.wallet || '').trim().toLowerCase();
+      const metaSource = String(t?.metadata?.source || '').trim().toLowerCase();
       const service = String(t.service || '').trim().toLowerCase();
       const details = String(t.details || '').trim().toLowerCase();
       const refUpper = String(t.reference || '').trim().toUpperCase();
       const amt = Number(t.amount || 0);
       if (!Number.isFinite(amt) || amt === 0) continue;
+
+      // Strictly scope to VTU wallet: ignore transactions explicitly tagged for another wallet
+      if (txWallet === 'easybuy' || txWallet === 'bonus' || txWallet === 'commission') {
+        continue;
+      }
 
       const isAnyRefundLike =
         txType === 'escrow_refund' ||
@@ -6886,14 +6899,28 @@ export function createApp() {
         continue;
       }
 
+      const explicitDir = String(t?.direction || '').trim().toUpperCase();
+      const metaSwapDir = String(t?.metadata?.swap_direction || t?.metadata?.direction || '').trim().toLowerCase();
+
       if (
         txType === 'deposit' ||
         txType === 'wallet_funding' ||
         txType === 'shop_withdraw_credit' ||
         txType === 'credit' ||
-        txType === 'transfer_in'
+        txType === 'transfer_in' ||
+        txType === 'wallet_swap_in'
       ) {
         totalCredits += Math.abs(amt);
+        continue;
+      }
+
+      if (txType === 'wallet_swap') {
+        const isCreditSwap =
+          explicitDir === 'CREDIT' ||
+          metaSwapDir === 'easybuy_to_vtu' ||
+          (explicitDir === '' && /easybuy\s*(?:→|->|to)\s*vtu/.test(`${service} ${details}`));
+        if (isCreditSwap) totalCredits += Math.abs(amt);
+        else totalDebits += Math.abs(amt);
         continue;
       }
 
@@ -6905,12 +6932,42 @@ export function createApp() {
 
       if (txType === 'naznet p2p' || txType === 'p2p_transfer') {
         const isCredit =
-          amt > 0 &&
-          (service.includes('received') ||
-            service.includes('credit') ||
-            details.startsWith('received'));
+          explicitDir === 'CREDIT' ||
+          (amt > 0 &&
+            (service.includes('received') ||
+              service.includes('credit') ||
+              details.startsWith('received')));
         if (isCredit) totalCredits += Math.abs(amt);
         else totalDebits += Math.abs(amt);
+        continue;
+      }
+
+      if (txType === 'adjustment') {
+        const isCreditAdj = explicitDir === 'CREDIT' || (explicitDir === '' && amt > 0);
+        if (isCreditAdj) totalCredits += Math.abs(amt);
+        else totalDebits += Math.abs(amt);
+        continue;
+      }
+
+      if (txType === 'easybuy_payment') {
+        // EasyBuy auto-deducts taken from the dedicated EasyBuy wallet MUST NOT debit VTU.
+        // Only legacy Dec 2026 EasyBuy payments that were actually deducted from VTU
+        // (no EasyBuy-wallet tag or source) count as VTU debits, so reclassification from
+        // 'sale' -> 'EASYBUY_PAYMENT' NEVER shifts any balance!
+        const paidFromEasyBuyWallet =
+          txWallet === 'easybuy' ||
+          [
+            'scheduled_check',
+            'monnify_webhook',
+            'swap_in',
+            'admin_credit',
+            'easybuy_wallet',
+            'easybuy_auto_deduct',
+            'manual_easybuy',
+          ].includes(metaSource);
+        if (!paidFromEasyBuyWallet) {
+          totalDebits += Math.abs(amt);
+        }
         continue;
       }
 
@@ -6921,12 +6978,15 @@ export function createApp() {
         txType === 'cable' ||
         txType === 'electricity' ||
         txType === 'exam' ||
+        txType === 'exam_pin' ||
         txType === 'water' ||
         txType === 'purchase' ||
         txType === 'transfer' ||
         txType === 'transfer_out' ||
+        txType === 'wallet_swap_out' ||
         txType === 'bank transfer' ||
         txType === 'bank_transfer' ||
+        txType === 'withdrawal' ||
         txType === 'shop_order' ||
         txType === 'escrow held' ||
         txType === 'escrow_held' ||
@@ -7046,7 +7106,7 @@ export function createApp() {
       star4Max: 250000,
       star5Max: 600000,
     },
-    lateFee: 1000,
+    lateFee: 0,
     minTransactions: 5,
     minSpent: 5000,
     adminPhones: ['08166874297', '08130000003', '08050000005', '08020000002'],
@@ -7162,7 +7222,7 @@ export function createApp() {
       overdueGraceHours,
       starLimits,
       priceStarMapping: { star2Max, star3Max, star4Max, star5Max },
-      lateFee: Math.max(0, Math.round(Number(src.lateFee ?? 1000) || 1000)),
+      lateFee: 0,
       minTransactions: Math.max(0, Math.round(Number(src.minTransactions ?? 5) || 5)),
       minSpent: Math.max(0, Math.round(Number(src.minSpent ?? 5000) || 5000)),
       adminPhones:
@@ -8397,6 +8457,8 @@ export function createApp() {
         { name: 'star_level', type: 'text' },
         { name: 'total_transactions', type: 'number' },
         { name: 'total_referrals', type: 'number' },
+        { name: 'wallet_balance', type: 'number' },
+        { name: 'easybuy_balance', type: 'number' },
       ].filter((f) => !existingNames.has(f.name));
 
       if (needed.length === 0) {
@@ -9968,13 +10030,20 @@ export function createApp() {
   });
 
   // ==================== EASYBUY APPLICATIONS & ORDERS (POCKETBASE + MAIN BALANCE) ====================
+  type ServerEasyBuyInstallmentStatus = 'UNPAID' | 'OVERDUE' | 'PARTIALLY PAID' | 'PAID';
+
   interface ServerEasyBuyScheduleItem {
     week: number;
     amount: number;
+    amount_paid: number;
+    amount_remaining: number;
+    status: ServerEasyBuyInstallmentStatus;
     dueDate: string;
     paid: boolean;
     paidAt?: string;
+    lastPaidAt?: string;
     txRef?: string;
+    txRefs?: string[];
     penalty?: number;
   }
 
@@ -10147,13 +10216,23 @@ export function createApp() {
     const bearer = authHeader.replace(/^Bearer\s+/i, '').trim();
     if (!bearer) return null;
     try {
-      const verifyRes = await fetch(`${POCKETBASE_UPSTREAM}/api/collections/users/auth-refresh`, {
+      let verifyRes = await fetch(`${POCKETBASE_UPSTREAM}/api/collections/users/auth-refresh`, {
         method: 'POST',
         headers: {
           Accept: 'application/json',
           Authorization: `Bearer ${bearer}`,
         },
       });
+      if (!verifyRes.ok && (verifyRes.status === 502 || verifyRes.status === 503 || verifyRes.status === 504)) {
+        await new Promise((r) => setTimeout(r, 500));
+        verifyRes = await fetch(`${POCKETBASE_UPSTREAM}/api/collections/users/auth-refresh`, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${bearer}`,
+          },
+        });
+      }
       if (!verifyRes.ok) return null;
       const data = (await verifyRes.json()) as any;
       const rec = data?.record;
@@ -10184,7 +10263,14 @@ export function createApp() {
     userId: string,
     suToken: string | null,
     userToken?: string
-  ): Promise<{ balance: number; txCount: number; userRow: any | null }> {
+  ): Promise<{
+    balance: number;
+    txCount: number;
+    rawTxCount: number;
+    stars: 1 | 2 | 3 | 4 | 5;
+    starLevel: string;
+    userRow: any | null;
+  }> {
     const authTok = suToken || userToken || '';
     const headers: Record<string, string> = { Accept: 'application/json' };
     if (authTok) headers.Authorization = `Bearer ${authTok}`;
@@ -10193,7 +10279,7 @@ export function createApp() {
     try {
       const uRes = await fetch(
         `${POCKETBASE_UPSTREAM}/api/collections/users/records/${encodeURIComponent(userId)}`,
-        { method: 'GET', headers }
+        { method: 'GET', headers, cache: 'no-store' }
       );
       if (uRes.ok) userRow = await uRes.json();
     } catch {
@@ -10206,7 +10292,7 @@ export function createApp() {
       for (let page = 1; page <= 10; page++) {
         const txRes = await fetch(
           `${POCKETBASE_UPSTREAM}/api/collections/transactions/records?page=${page}&perPage=200&filter=${filter}`,
-          { method: 'GET', headers }
+          { method: 'GET', headers, cache: 'no-store' }
         );
         if (!txRes.ok) break;
         const data = (await txRes.json()) as any;
@@ -10225,7 +10311,59 @@ export function createApp() {
         : null;
 
     const balance = computeServerWalletBalanceFromTransactions(txs, dbBal);
-    return { balance, txCount: txs.length, userRow };
+
+    // Count ONLY qualifying successful transactions for star calculation (NEVER raw txs.length!)
+    let qualifyingTxCount = 0;
+    for (const item of txs) {
+      if (isQualifyingSuccessfulStarTransaction(item)) qualifyingTxCount++;
+    }
+
+    await loadStarLevelsFromPb(POCKETBASE_UPSTREAM, suToken, false);
+    const activeLevels = getCachedStarLevels();
+    const starComputed = computeServerUserStars(qualifyingTxCount, activeLevels);
+
+    // NEVER silently overwrite `users.wallet_balance` during a read!
+    // Only sync star metadata (stars, star_level, total_transactions).
+    if (suToken && userRow?.id) {
+      const patchBody: Record<string, any> = {};
+      if (Number(userRow.stars ?? 0) !== starComputed.stars) {
+        patchBody.stars = starComputed.stars;
+      }
+      if (String(userRow.star_level || '') !== starComputed.level) {
+        patchBody.star_level = starComputed.level;
+      }
+      if (Number(userRow.total_transactions ?? -1) !== qualifyingTxCount) {
+        patchBody.total_transactions = qualifyingTxCount;
+      }
+      if (Object.keys(patchBody).length > 0) {
+        ensureUsersStarFieldsInPb(suToken)
+          .then(() =>
+            fetch(
+              `${POCKETBASE_UPSTREAM}/api/collections/users/records/${encodeURIComponent(userId)}`,
+              {
+                method: 'PATCH',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Accept: 'application/json',
+                  Authorization: `Bearer ${suToken}`,
+                },
+                body: JSON.stringify(patchBody),
+                cache: 'no-store',
+              }
+            )
+          )
+          .catch(() => {});
+      }
+    }
+
+    return {
+      balance,
+      txCount: qualifyingTxCount,
+      rawTxCount: txs.length,
+      stars: starComputed.stars,
+      starLevel: starComputed.level,
+      userRow,
+    };
   }
 
   async function applyServerUserMainBalanceTransaction(
@@ -10422,6 +10560,54 @@ export function createApp() {
     };
   }
 
+  function normalizeServerScheduleItem(
+    raw: any,
+    fallbackWeek: number,
+    fallbackAmount: number,
+    fallbackDueDate: string,
+    nowMs: number
+  ): ServerEasyBuyScheduleItem {
+    const week = Math.max(1, Math.round(Number(raw?.week ?? fallbackWeek) || fallbackWeek));
+    const amount = Math.max(0, Math.round(Number(raw?.amount ?? fallbackAmount) || fallbackAmount));
+    const dueDate = String(raw?.dueDate || fallbackDueDate);
+    const hasExplicitPaidAmt =
+      raw?.amount_paid !== undefined && raw?.amount_paid !== null && raw?.amount_paid !== '';
+    const amount_paid = hasExplicitPaidAmt
+      ? Math.min(amount, Math.max(0, Math.round(Number(raw.amount_paid) || 0)))
+      : Boolean(raw?.paid)
+      ? amount
+      : 0;
+    const amount_remaining = Math.max(0, amount - amount_paid);
+    const paid = amount_remaining <= 0;
+    const dueMs = Date.parse(dueDate);
+    const isPastDue = Number.isFinite(dueMs) && nowMs > dueMs;
+    const status: ServerEasyBuyInstallmentStatus = paid
+      ? 'PAID'
+      : amount_paid > 0
+      ? 'PARTIALLY PAID'
+      : isPastDue
+      ? 'OVERDUE'
+      : 'UNPAID';
+    const txRefs = Array.isArray(raw?.txRefs)
+      ? raw.txRefs.map((t: any) => String(t)).filter(Boolean)
+      : raw?.txRef
+      ? [String(raw.txRef)]
+      : undefined;
+    return {
+      week,
+      amount,
+      amount_paid,
+      amount_remaining,
+      status,
+      dueDate,
+      paid,
+      ...(raw?.paidAt ? { paidAt: String(raw.paidAt) } : {}),
+      ...(raw?.lastPaidAt ? { lastPaidAt: String(raw.lastPaidAt) } : {}),
+      ...(raw?.txRef ? { txRef: String(raw.txRef) } : {}),
+      ...(txRefs && txRefs.length > 0 ? { txRefs } : {}),
+    };
+  }
+
   function buildInitialSchedule(
     totalWeeks: number,
     weeklyAmount: number,
@@ -10433,11 +10619,16 @@ export function createApp() {
     for (let w = 1; w <= totalWeeks; w++) {
       const due = new Date(startMs + w * 7 * 24 * 60 * 60 * 1000).toISOString();
       const amt =
-        w === totalWeeks ? Math.max(0, totalRepayable - allocated) : Math.min(weeklyAmount, Math.max(0, totalRepayable - allocated));
+        w === totalWeeks
+          ? Math.max(0, totalRepayable - allocated)
+          : Math.min(weeklyAmount, Math.max(0, totalRepayable - allocated));
       allocated += amt;
       schedule.push({
         week: w,
         amount: amt,
+        amount_paid: 0,
+        amount_remaining: amt,
+        status: 'UNPAID',
         dueDate: due,
         paid: false,
       });
@@ -10450,6 +10641,7 @@ export function createApp() {
   }
 
   function parsePbEasyBuyOrderRow(r: any): ServerEasyBuyOrder {
+    const nowMs = Date.now();
     const totalWeeks = Math.max(2, Number(r.totalWeeks ?? 4) || 4);
     const sellPrice = Number(r.sellPrice ?? 0) || 0;
     const downPaymentAmount = Number(r.downPaymentAmount ?? r.downAmount ?? r.downPayment ?? 0) || 0;
@@ -10461,12 +10653,14 @@ export function createApp() {
     const rawWeekly = Number(r.weeklyAmount ?? r.weeklyPayment ?? 0) || 0;
     const weeklyAmount =
       rawWeekly <= 0 || Math.abs(rawWeekly - formulaWeekly) <= 1 ? formulaWeekly : rawWeekly;
-    const remainingBalance = Math.max(
+    const rawPenalty = Math.max(0, Number(r.penaltyAmount ?? 0) || 0);
+    const maxInstallmentBalance = Math.max(0, sellPrice - downPaymentAmount) + interestFee;
+    const rawRemaining = Math.max(
       0,
-      Number(r.remainingBalance ?? r.remainingAmount ?? principalBalance + interestFee) || 0
+      Number(r.remainingBalance ?? r.remainingAmount ?? maxInstallmentBalance) || 0
     );
 
-    let schedule: ServerEasyBuyScheduleItem[] = [];
+    let rawSchedule: any[] = [];
     try {
       const parsed =
         typeof r.scheduleJson === 'string' && r.scheduleJson.trim()
@@ -10474,30 +10668,55 @@ export function createApp() {
           : Array.isArray(r.schedule)
           ? r.schedule
           : [];
-      if (Array.isArray(parsed) && parsed.length > 0) schedule = parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) rawSchedule = parsed;
     } catch {
-      schedule = [];
+      rawSchedule = [];
     }
 
-    const schedulePaidCount = schedule.filter((s) => Boolean(s?.paid)).length;
-    const paidWeeks = Math.min(
-      totalWeeks,
-      Math.max(0, Number(r.paidWeeks ?? 0) || 0, schedulePaidCount)
+    const startMs = Date.parse(String(r.approvedDate || r.createdAt || '')) || nowMs;
+    if (rawSchedule.length === 0) {
+      rawSchedule = buildInitialSchedule(totalWeeks, weeklyAmount, maxInstallmentBalance, startMs);
+    }
+
+    let schedule: ServerEasyBuyScheduleItem[] = rawSchedule.map((item, idx) =>
+      normalizeServerScheduleItem(
+        item,
+        idx + 1,
+        weeklyAmount,
+        new Date(startMs + (idx + 1) * 7 * 24 * 60 * 60 * 1000).toISOString(),
+        nowMs
+      )
     );
 
-    if (schedule.length === 0) {
-      const startMs = Date.parse(String(r.approvedDate || r.createdAt || '')) || Date.now();
-      schedule = buildInitialSchedule(totalWeeks, weeklyAmount, principalBalance + interestFee, startMs);
-    }
-    for (let i = 0; i < schedule.length; i++) {
-      if (i < paidWeeks && !schedule[i].paid) {
-        schedule[i] = { ...schedule[i], paid: true };
+    const hasPartialTracking = rawSchedule.some(
+      (s) => s?.amount_paid !== undefined && s?.amount_paid !== null && s?.amount_paid !== ''
+    );
+    const legacyPaidWeeks = Math.min(totalWeeks, Math.max(0, Number(r.paidWeeks ?? 0) || 0));
+    if (!hasPartialTracking && legacyPaidWeeks > 0) {
+      for (let i = 0; i < schedule.length; i++) {
+        if (i < legacyPaidWeeks && !schedule[i].paid) {
+          schedule[i] = {
+            ...schedule[i],
+            amount_paid: schedule[i].amount,
+            amount_remaining: 0,
+            paid: true,
+            status: 'PAID',
+          };
+        }
       }
     }
 
+    const schedulePaidCount = schedule.filter((s) => s.paid).length;
+    const paidWeeks = Math.min(totalWeeks, schedulePaidCount);
+    const scheduleRemainingSum = schedule.reduce((sum, s) => sum + Math.max(0, s.amount_remaining), 0);
+
+    const remainingBalance = hasPartialTracking
+      ? Math.min(maxInstallmentBalance, scheduleRemainingSum)
+      : Math.min(maxInstallmentBalance, Math.max(0, rawRemaining - rawPenalty));
+
     const paidDatesMs = schedule
-      .filter((s) => s.paid && s.paidAt)
-      .map((s) => Date.parse(String(s.paidAt)))
+      .filter((s) => (s.paid || s.amount_paid > 0) && (s.lastPaidAt || s.paidAt))
+      .map((s) => Date.parse(String(s.lastPaidAt || s.paidAt)))
       .filter((ms) => Number.isFinite(ms));
     const latestSchedulePaidIso =
       paidDatesMs.length > 0 ? new Date(Math.max(...paidDatesMs)).toISOString() : '';
@@ -10518,24 +10737,31 @@ export function createApp() {
       status = 'completed';
     }
 
-    // Next Due = last payment date + 7 days
-    const lastPayMs = Date.parse(lastPaymentDate);
-    const computedDueIso = Number.isFinite(lastPayMs)
-      ? new Date(lastPayMs + 7 * 24 * 60 * 60 * 1000).toISOString()
-      : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    // Earliest unpaid (or partially paid) installment determines nextDueDate so older overdue weeks stay due
+    const unpaidSorted = schedule
+      .filter((s) => !s.paid && s.amount_remaining > 0)
+      .sort((a, b) => (Date.parse(a.dueDate) || 0) - (Date.parse(b.dueDate) || 0));
+    const earliestUnpaid = unpaidSorted[0];
+    const fallbackDueIso = new Date(startMs + 7 * 24 * 60 * 60 * 1000).toISOString();
     const nextDueDate =
       status === 'completed'
         ? String(r.completedAt || r.nextDueDate || lastPaymentDate)
-        : Number.isFinite(lastPayMs)
-        ? computedDueIso
-        : String(r.nextDueDate || computedDueIso);
+        : earliestUnpaid?.dueDate
+        ? earliestUnpaid.dueDate
+        : String(r.nextDueDate || fallbackDueIso);
 
-    const nowMs = Date.now();
     const dueMs = Date.parse(nextDueDate);
-    const daysOverdue =
-      status !== 'completed' && Number.isFinite(dueMs) && nowMs > dueMs
-        ? Math.max(1, Math.floor((nowMs - dueMs) / (24 * 60 * 60 * 1000)))
-        : 0;
+    const hasPastDueInstallment =
+      status !== 'completed' &&
+      status !== 'repossessed' &&
+      Number.isFinite(dueMs) &&
+      nowMs > dueMs;
+    if (hasPastDueInstallment) {
+      status = 'overdue';
+    }
+    const daysOverdue = hasPastDueInstallment
+      ? Math.max(1, Math.floor((nowMs - dueMs) / (24 * 60 * 60 * 1000)))
+      : 0;
     const userName = String(r.userName || r.customerName || 'Naznet Member');
     const userUID = String(r.userUID || r.customerUid || '');
     const phone = String(r.customerPhone || r.phone || '');
@@ -10607,8 +10833,8 @@ export function createApp() {
       paidWeeks,
       remainingAmount: remainingBalance,
       remainingBalance,
-      penaltyAmount: Math.max(0, Number(r.penaltyAmount ?? 0) || 0),
-      overdueWeeksApplied: Math.max(0, Number(r.overdueWeeksApplied ?? 0) || 0),
+      penaltyAmount: 0,
+      overdueWeeksApplied: 0,
       daysOverdue,
       nextDue: status === 'completed' ? 'Completed' : nextDueDate.split('T')[0],
       nextDueDate,
@@ -10822,8 +11048,8 @@ export function createApp() {
       totalWeeks: orderRec.totalWeeks,
       paidWeeks: orderRec.paidWeeks,
       remainingBalance: orderRec.remainingBalance,
-      penaltyAmount: orderRec.penaltyAmount,
-      overdueWeeksApplied: orderRec.overdueWeeksApplied,
+      penaltyAmount: 0,
+      overdueWeeksApplied: 0,
       nextDueDate: orderRec.nextDueDate,
       lastPaymentDate: orderRec.lastPaymentDate || orderRec.approvedDate || '',
       status: orderRec.status,
@@ -10875,11 +11101,11 @@ export function createApp() {
   }
 
   /**
-   * Automatically check overdue status & apply ₦1,000 penalty per missed week (persisted once per overdue week).
+   * Automatically update overdue status and days overdue ONLY.
+   * Overdue penalties are permanently disabled — remaining balance never increases.
    */
-  async function syncOrderOverduePenaltyIfNeeded(
+  async function syncOrderOverdueStatusIfNeeded(
     order: ServerEasyBuyOrder,
-    lateFeePerWeek: number,
     suToken: string | null
   ): Promise<ServerEasyBuyOrder> {
     if (order.status === 'completed' || order.status === 'repossessed' || order.remainingBalance <= 0) {
@@ -10891,23 +11117,17 @@ export function createApp() {
       return order;
     }
     const overdueDays = Math.max(1, Math.floor((nowMs - dueMs) / (24 * 60 * 60 * 1000)));
-    const overdueWeeksNow = Math.max(1, Math.ceil(overdueDays / 7));
-    const additionalWeeks = Math.max(0, overdueWeeksNow - order.overdueWeeksApplied);
-    const fee = Math.max(0, Math.round(lateFeePerWeek || 1000));
 
-    if (additionalWeeks === 0 && order.status === 'overdue') {
+    if (order.status === 'overdue' && order.penaltyAmount === 0 && order.overdueWeeksApplied === 0) {
       return { ...order, daysOverdue: overdueDays };
     }
 
-    const addedPenalty = additionalWeeks * fee;
     const updated: ServerEasyBuyOrder = {
       ...order,
       status: 'overdue',
       daysOverdue: overdueDays,
-      overdueWeeksApplied: order.overdueWeeksApplied + additionalWeeks,
-      penaltyAmount: order.penaltyAmount + addedPenalty,
-      remainingBalance: order.remainingBalance + addedPenalty,
-      remainingAmount: order.remainingBalance + addedPenalty,
+      overdueWeeksApplied: 0,
+      penaltyAmount: 0,
     };
     return await persistEasyBuyOrderToPb(updated, false, suToken);
   }
@@ -10916,11 +11136,59 @@ export function createApp() {
     userId: string,
     title: string,
     message: string,
-    suToken: string | null
+    suToken: string | null,
+    metadata?: Record<string, any>
   ) {
-    if (!userId || !suToken) return;
+    if (!userId) return;
     try {
-      await fetch(`${POCKETBASE_UPSTREAM}/api/collections/notifications/records`, {
+      await pushServerInAppNotification(
+        POCKETBASE_UPSTREAM,
+        userId,
+        title,
+        message,
+        'easybuy',
+        suToken,
+        metadata
+      );
+    } catch {
+      // non-fatal
+    }
+  }
+
+  async function recordEasyBuyInstallmentTxInPb(
+    params: {
+      userId: string;
+      userPhone?: string;
+      orderCode: string;
+      productName: string;
+      week: number;
+      totalWeeks: number;
+      amountDeducted: number;
+      installmentAmount: number;
+      installmentPaidTotal: number;
+      installmentRemaining: number;
+      isPartial: boolean;
+      status: ServerEasyBuyInstallmentStatus;
+      reference: string;
+      source: string;
+      wallet?: 'easybuy' | 'vtu';
+      balanceBefore?: number;
+      balanceAfter?: number;
+      idempotencyKey?: string;
+    },
+    suToken: string | null
+  ): Promise<void> {
+    if (!suToken) return;
+    try {
+      const shortTitle = params.isPartial
+        ? `EasyBuy - Week ${params.week} Partial`
+        : `EasyBuy - Week ${params.week} Payment`;
+      const details = params.isPartial
+        ? `Partial payment for ${params.productName} (${params.orderCode}) • Paid ₦${params.installmentPaidTotal.toLocaleString('en-NG')}/₦${params.installmentAmount.toLocaleString('en-NG')} • Remaining ₦${params.installmentRemaining.toLocaleString('en-NG')}`
+        : `Week ${params.week}/${params.totalWeeks} for ${params.productName} (${params.orderCode})`;
+      const txWallet = params.wallet || 'easybuy';
+      const idempKey = params.idempotencyKey || params.reference;
+      await fetch(`${POCKETBASE_UPSTREAM}/api/collections/transactions/records`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -10928,12 +11196,40 @@ export function createApp() {
           Authorization: `Bearer ${suToken}`,
         },
         body: JSON.stringify({
-          user_id: userId,
-          title,
-          message,
-          type: 'easybuy',
-          is_read: false,
+          user_id: params.userId,
+          user_phone: String(params.userPhone || ''),
+          type: 'EASYBUY_PAYMENT',
+          direction: 'DEBIT',
+          wallet: txWallet,
+          category: 'easybuy',
+          title: shortTitle,
+          service: 'EasyBuy',
+          details,
+          amount: params.amountDeducted,
+          profit: 0,
+          provider_cost: 0,
+          status: 'completed',
+          reference: params.reference,
+          idempotency_key: idempKey,
+          balance_before: params.balanceBefore ?? null,
+          balance_after: params.balanceAfter ?? null,
           created_at: new Date().toISOString(),
+          metadata: {
+            wallet: txWallet,
+            idempotency_key: idempKey,
+            balance_before: params.balanceBefore ?? null,
+            balance_after: params.balanceAfter ?? null,
+            order_id: params.orderCode,
+            product_name: params.productName,
+            week_number: params.week,
+            total_weeks: params.totalWeeks,
+            installment_amount: params.installmentAmount,
+            amount_paid: params.installmentPaidTotal,
+            amount_remaining: params.installmentRemaining,
+            installment_status: params.status,
+            is_partial: params.isPartial,
+            source: params.source,
+          },
         }),
       });
     } catch {
@@ -10942,186 +11238,526 @@ export function createApp() {
   }
 
   const autoDeductFailNotified = new Map<string, string>();
+  const autoDeductUserLocks = new Map<string, Promise<any>>();
+  const processedAutoDeductTriggerRefs = new Set<string>();
+
+  interface AutoDeductDeductionDetail {
+    orderId: string;
+    orderCode: string;
+    productName: string;
+    week: number;
+    totalWeeks: number;
+    deducted: number;
+    installmentAmount: number;
+    installmentPaid: number;
+    installmentRemaining: number;
+    isPartial: boolean;
+    status: ServerEasyBuyInstallmentStatus;
+    reference: string;
+    remainingOverdueAfter: number;
+  }
+
+  interface AutoDeductRunResult {
+    skipped: boolean;
+    duplicate?: boolean;
+    checked: number;
+    succeeded: number;
+    partialCount: number;
+    failed: number;
+    totalDeducted: number;
+    walletBalanceAfter: number;
+    deductions: AutoDeductDeductionDetail[];
+    updatedOrderIds: string[];
+  }
+
+  function recomputeOrderFromSchedule(
+    order: ServerEasyBuyOrder,
+    schedule: ServerEasyBuyScheduleItem[],
+    nowIso: string,
+    nowMs: number,
+    didPay: boolean
+  ): ServerEasyBuyOrder {
+    const normalized = schedule.map((item, idx) =>
+      normalizeServerScheduleItem(
+        item,
+        idx + 1,
+        order.weeklyAmount,
+        item.dueDate,
+        nowMs
+      )
+    );
+    const totalRemaining = normalized.reduce((sum, s) => sum + Math.max(0, s.amount_remaining), 0);
+    const paidWeeks = Math.min(
+      order.totalWeeks,
+      normalized.filter((s) => s.paid).length
+    );
+    const isCompleted = totalRemaining <= 0 || paidWeeks >= order.totalWeeks;
+    const unpaidSorted = normalized
+      .filter((s) => !s.paid && s.amount_remaining > 0)
+      .sort((a, b) => (Date.parse(a.dueDate) || 0) - (Date.parse(b.dueDate) || 0));
+    const earliestUnpaid = unpaidSorted[0];
+    const nextDueDate = isCompleted
+      ? nowIso
+      : earliestUnpaid?.dueDate || order.nextDueDate;
+    const nextDueMs = Date.parse(nextDueDate);
+    const isOverdue = !isCompleted && Number.isFinite(nextDueMs) && nowMs > nextDueMs;
+    const daysOverdue = isOverdue
+      ? Math.max(1, Math.floor((nowMs - nextDueMs) / (24 * 60 * 60 * 1000)))
+      : 0;
+
+    return {
+      ...order,
+      schedule: normalized,
+      paidWeeks: isCompleted ? order.totalWeeks : paidWeeks,
+      remainingBalance: isCompleted ? 0 : totalRemaining,
+      remainingAmount: isCompleted ? 0 : totalRemaining,
+      penaltyAmount: 0,
+      overdueWeeksApplied: 0,
+      status: isCompleted ? 'completed' : isOverdue ? 'overdue' : 'active',
+      daysOverdue,
+      nextDueDate,
+      nextDue: isCompleted ? 'Completed' : nextDueDate.split('T')[0],
+      lastPaymentDate: didPay ? nowIso : order.lastPaymentDate,
+      completedAt: isCompleted ? nowIso : undefined,
+    };
+  }
 
   /**
-   * AUTO-DEDUCT ENGINE:
-   * Runs only when Admin has settings.autoDeductEnabled === true.
-   * For every active/overdue order whose nextDueDate <= now:
-   * - Re-fetches live Main Balance from PocketBase.
-   * - If Main Balance >= weekly pay amount -> deducts, records transaction with "(Auto-Deduct)",
-   *   increments paidWeeks, reduces remainingBalance, advances nextDueDate +7 days, notifies user.
-   * - If Insufficient -> does NOT deduct, marks overdue + applies ₦1,000/week penalty, notifies user & logs alert.
+   * AUTO-DEDUCT ENGINE (MULTI-OVERDUE + PARTIAL PAYMENT + OLDEST-FIRST):
+   * - Serialized per user so concurrent deposit webhooks / triggers can never double-deduct.
+   * - Trigger-idempotent when triggerRef is provided (e.g. webhook reference).
+   * - Finds ALL due/overdue unpaid installments across ALL active/overdue orders, oldest due date first.
+   * - Partially paid overdue installments stay oldest first and clear their remaining balance first.
+   * - Deducts full amount if balance covers it, otherwise deducts ALL remaining balance as a PARTIAL PAYMENT.
+   * - Stops when wallet balance hits 0 or no due/overdue installment remains. Never touches future installments or makes wallet negative.
+   * - Zero overdue penalty is ever added.
+   * - Creates a transaction record and in-app notification per installment deducted.
    */
-  async function processEasyBuyAutoDeduct(
+  async function runEasyBuyAutoDeductForSingleUser(
+    userId: string,
+    userOrders: ServerEasyBuyOrder[],
     suToken: string | null,
-    specificUserId?: string,
-    userToken?: string
-  ): Promise<{ skipped: boolean; checked: number; succeeded: number; failed: number }> {
-    const settings = await fetchEasyBuySettingsFromPb(suToken);
-    if (!settings.autoDeductEnabled) {
-      return { skipped: true, checked: 0, succeeded: 0, failed: 0 };
+    userToken?: string,
+    source = 'auto_deduct',
+    triggerRef?: string
+  ): Promise<AutoDeductRunResult> {
+    const cleanTriggerKey = triggerRef ? `${userId}:${String(triggerRef).trim()}` : '';
+    if (cleanTriggerKey && processedAutoDeductTriggerRefs.has(cleanTriggerKey)) {
+      const wal = await getServerUserEasyBuyBalance(POCKETBASE_UPSTREAM, userId, suToken, userToken);
+      return {
+        skipped: false,
+        duplicate: true,
+        checked: 0,
+        succeeded: 0,
+        partialCount: 0,
+        failed: 0,
+        totalDeducted: 0,
+        walletBalanceAfter: wal.balance,
+        deductions: [],
+        updatedOrderIds: [],
+      };
+    }
+    if (cleanTriggerKey) {
+      processedAutoDeductTriggerRefs.add(cleanTriggerKey);
+      if (processedAutoDeductTriggerRefs.size > 2000) {
+        const first = processedAutoDeductTriggerRefs.values().next().value;
+        if (first) processedAutoDeductTriggerRefs.delete(first);
+      }
     }
 
-    const orders = await fetchEasyBuyOrdersFromPb(suToken, specificUserId, userToken);
     const nowMs = Date.now();
-    const dayKey = new Date().toISOString().split('T')[0];
-    let checked = 0;
-    let succeeded = 0;
-    let failed = 0;
+    const dayKey = new Date(nowMs).toISOString().split('T')[0];
 
-    for (const rawOrder of orders) {
+    // Clone orders into map so sequential deductions against the same order build on each other
+    const orderMap = new Map<string, ServerEasyBuyOrder>();
+    for (const o of userOrders) {
       if (
-        rawOrder.status === 'completed' ||
-        rawOrder.status === 'repossessed' ||
-        rawOrder.remainingBalance <= 0 ||
-        rawOrder.paidWeeks >= rawOrder.totalWeeks
+        o.status === 'completed' ||
+        o.status === 'repossessed' ||
+        o.remainingBalance <= 0
       ) {
         continue;
       }
+      orderMap.set(o.id, {
+        ...o,
+        schedule: (o.schedule || []).map((s, idx) =>
+          normalizeServerScheduleItem(s, idx + 1, o.weeklyAmount, s.dueDate, nowMs)
+        ),
+      });
+    }
 
-      const dueMs = Date.parse(rawOrder.nextDueDate);
-      if (!Number.isFinite(dueMs) || nowMs < dueMs) {
-        continue;
-      }
-
-      const lockKey = `eb-pay:${rawOrder.id}`;
-      if (easyBuyOpLocks.has(lockKey)) continue;
-      easyBuyOpLocks.add(lockKey);
-
-      try {
-        checked += 1;
-        // Re-fetch live EasyBuy Balance ONLY (NEVER touch Wallet 1 Naznet Main Balance)
-        const [ebWal, balInfo] = await Promise.all([
-          getServerUserEasyBuyBalance(POCKETBASE_UPSTREAM, rawOrder.userId, suToken, userToken),
-          getServerUserMainBalance(rawOrder.userId, suToken, userToken),
-        ]);
-        const nextWeekNumber = Math.min(rawOrder.totalWeeks, rawOrder.paidWeeks + 1);
-        const isLastWeek = nextWeekNumber >= rawOrder.totalWeeks;
-        const payAmount = isLastWeek
-          ? rawOrder.remainingBalance
-          : Math.min(rawOrder.remainingBalance, rawOrder.weeklyAmount);
-
-        if (payAmount <= 0) {
-          continue;
-        }
-
-        if (ebWal.balance >= payAmount) {
-          const txRef = `EB-AUTO-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`;
-          const debitRes = await applyServerUserEasyBuyBalanceTransaction(
-            POCKETBASE_UPSTREAM,
-            {
-              userId: rawOrder.userId,
-              delta: -payAmount,
-              type: 'installment_payment',
-              reference: txRef,
-              orderId: rawOrder.orderCode || rawOrder.id,
-              description: `Auto-Deduct Week ${nextWeekNumber} of ${rawOrder.totalWeeks} EasyBuy installment for ${rawOrder.productName} (${rawOrder.orderCode})`,
-            },
-            suToken
-          );
-
-          if (debitRes.ok) {
-            const nowIso = new Date().toISOString();
-            const newRemaining = Math.max(0, rawOrder.remainingBalance - payAmount);
-            const newPaidWeeks =
-              newRemaining <= 0
-                ? rawOrder.totalWeeks
-                : Math.min(rawOrder.totalWeeks, rawOrder.paidWeeks + 1);
-            const isCompleted = newRemaining <= 0 || newPaidWeeks >= rawOrder.totalWeeks;
-
-            const updatedSchedule = (rawOrder.schedule || []).map((item) => {
-              if (item.paid) return item;
-              if (isCompleted || item.week <= newPaidWeeks) {
-                return { ...item, paid: true, paidAt: nowIso, txRef };
-              }
-              return item;
-            });
-
-            // Next Due = last payment date + 7 days
-            const nextDueDate = isCompleted
-              ? nowIso
-              : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-
-            const updatedOrder: ServerEasyBuyOrder = {
-              ...rawOrder,
-              paidWeeks: newPaidWeeks,
-              remainingBalance: isCompleted ? 0 : newRemaining,
-              remainingAmount: isCompleted ? 0 : newRemaining,
-              status: isCompleted ? 'completed' : 'active',
-              daysOverdue: 0,
-              lastPaymentDate: nowIso,
-              nextDueDate,
-              nextDue: isCompleted ? 'Completed' : nextDueDate.split('T')[0],
-              completedAt: isCompleted ? nowIso : undefined,
-              schedule: updatedSchedule,
-            };
-
-            const savedOrder = await persistEasyBuyOrderToPb(updatedOrder, false, suToken);
-
-            if (isCompleted) {
-              notifySingleEasyBuyUserInPb(
-                rawOrder.userId,
-                `EasyBuy Completed — ${rawOrder.productName}`,
-                `Auto-Deduct: ₦${payAmount.toLocaleString()} paid from EasyBuy Balance for ${rawOrder.productName}. Goods payment completed!`,
-                suToken
-              ).catch(() => {});
-            } else {
-              notifySingleEasyBuyUserInPb(
-                rawOrder.userId,
-                `EasyBuy Installment Paid`,
-                `Auto-Deduct: ₦${payAmount.toLocaleString()} paid from EasyBuy Balance for ${rawOrder.productName}. Remaining Goods Payment: ₦${savedOrder.remainingBalance.toLocaleString()}. Next due ${savedOrder.nextDue}.`,
-                suToken
-              ).catch(() => {});
-            }
-
-            succeeded += 1;
-          }
-        } else {
-          // INSUFFICIENT EASYBUY FUNDS -> DO NOT touch Naznet Main Balance! Mark OVERDUE + ₦1,000 fee
-          const penalizedOrder = await syncOrderOverduePenaltyIfNeeded(
-            rawOrder,
-            settings.lateFee || 1000,
-            suToken
-          );
-          const dedupeKey = `${rawOrder.id}:${penalizedOrder.overdueWeeksApplied}:${dayKey}`;
-          if (autoDeductFailNotified.get(rawOrder.id) !== dedupeKey) {
-            autoDeductFailNotified.set(rawOrder.id, dedupeKey);
-            notifySingleEasyBuyUserInPb(
-              rawOrder.userId,
-              `Insufficient EasyBuy Balance - Please fund via Monnify`,
-              `Insufficient EasyBuy Balance - Please fund via Monnify. Payment due for ${rawOrder.productName}: ₦${payAmount.toLocaleString()} (EasyBuy Balance: ₦${ebWal.balance.toLocaleString()}).`,
-              suToken
-            ).catch(() => {});
-            appendServerStaffLog(
-              {
-                staff: 'SYSTEM',
-                staffName: 'Auto-Deduct Engine',
-                staffCode: 'AUTO-DEDUCT',
-                role: 'super_admin',
-                action: 'Insufficient EasyBuy Balance - Please fund via Monnify',
-                details: `${rawOrder.userName} (${rawOrder.userUID}) needs ₦${payAmount.toLocaleString()}, has ₦${ebWal.balance.toLocaleString()} in EasyBuy Balance for ${rawOrder.productName} (${rawOrder.orderCode}). Marked OVERDUE.`,
-              },
-              suToken || undefined
-            ).catch(() => {});
-          }
-          failed += 1;
-        }
-      } catch {
-        // continue checking other orders
-      } finally {
-        easyBuyOpLocks.delete(lockKey);
+    // Collect ALL due/overdue unpaid or partially-paid installments across ALL orders
+    const dueQueue: Array<{
+      orderId: string;
+      week: number;
+      dueMs: number;
+      orderCreatedMs: number;
+    }> = [];
+    for (const order of orderMap.values()) {
+      const orderCreatedMs = Date.parse(order.createdAt || order.approvedDate || '') || 0;
+      for (const item of order.schedule) {
+        if (item.paid || item.amount_remaining <= 0) continue;
+        const dueMs = Date.parse(item.dueDate);
+        // STRICT: only due or overdue (dueMs <= nowMs). NEVER touch future installments!
+        if (!Number.isFinite(dueMs) || dueMs > nowMs) continue;
+        dueQueue.push({ orderId: order.id, week: item.week, dueMs, orderCreatedMs });
       }
     }
 
-    return { skipped: false, checked, succeeded, failed };
+    // Sort OLDEST first (earliest dueDate, then oldest order, then lower week number)
+    dueQueue.sort((a, b) => {
+      if (a.dueMs !== b.dueMs) return a.dueMs - b.dueMs;
+      if (a.orderCreatedMs !== b.orderCreatedMs) return a.orderCreatedMs - b.orderCreatedMs;
+      return a.week - b.week;
+    });
+
+    const wal = await getServerUserEasyBuyBalance(POCKETBASE_UPSTREAM, userId, suToken, userToken);
+    let availableBalance = Math.max(0, Math.round(wal.balance));
+
+    if (dueQueue.length === 0) {
+      return {
+        skipped: false,
+        checked: 0,
+        succeeded: 0,
+        partialCount: 0,
+        failed: 0,
+        totalDeducted: 0,
+        walletBalanceAfter: availableBalance,
+        deductions: [],
+        updatedOrderIds: [],
+      };
+    }
+
+    const computeRemainingOverdueTotal = (): number => {
+      let total = 0;
+      for (const ord of orderMap.values()) {
+        for (const it of ord.schedule) {
+          if (it.paid || it.amount_remaining <= 0) continue;
+          const dm = Date.parse(it.dueDate);
+          if (Number.isFinite(dm) && dm <= nowMs) {
+            total += Math.max(0, it.amount_remaining);
+          }
+        }
+      }
+      return total;
+    };
+
+    let succeeded = 0;
+    let partialCount = 0;
+    let failed = 0;
+    let totalDeducted = 0;
+    const deductions: AutoDeductDeductionDetail[] = [];
+    const updatedOrderIdSet = new Set<string>();
+
+    if (availableBalance <= 0) {
+      // Mark all orders with overdue items as OVERDUE (no penalty) and notify once per day
+      for (const order of orderMap.values()) {
+        const hasOverdue = order.schedule.some(
+          (it) => !it.paid && it.amount_remaining > 0 && Date.parse(it.dueDate) <= nowMs
+        );
+        if (!hasOverdue) continue;
+        const overdueOrder = await syncOrderOverdueStatusIfNeeded(order, suToken);
+        const totalOverdueAmt = computeRemainingOverdueTotal();
+        const dedupeKey = `${order.id}:${overdueOrder.daysOverdue}:${dayKey}`;
+        if (autoDeductFailNotified.get(order.id) !== dedupeKey) {
+          autoDeductFailNotified.set(order.id, dedupeKey);
+          notifySingleEasyBuyUserInPb(
+            userId,
+            `Overdue EasyBuy Payment Due`,
+            `Your EasyBuy Balance is ₦0. Total overdue amount due for ${order.productName}: ₦${totalOverdueAmt.toLocaleString('en-NG')}. Please fund your EasyBuy wallet to clear it (no penalty added).`,
+            suToken
+          ).catch(() => {});
+        }
+        failed += 1;
+      }
+      return {
+        skipped: false,
+        checked: dueQueue.length,
+        succeeded: 0,
+        partialCount: 0,
+        failed,
+        totalDeducted: 0,
+        walletBalanceAfter: 0,
+        deductions: [],
+        updatedOrderIds: [],
+      };
+    }
+
+    for (const entry of dueQueue) {
+      if (availableBalance <= 0) {
+        failed += 1;
+        continue;
+      }
+      const order = orderMap.get(entry.orderId);
+      if (!order) continue;
+      const itemIdx = order.schedule.findIndex((s) => s.week === entry.week);
+      if (itemIdx < 0) continue;
+      const item = order.schedule[itemIdx];
+      if (item.paid || item.amount_remaining <= 0) continue;
+
+      const owed = Math.max(0, Math.round(item.amount_remaining));
+      const deductAmt = Math.min(availableBalance, owed);
+      if (deductAmt <= 0) continue;
+
+      const txRef = `EB-AUTO-${order.orderCode}-W${item.week}-${Date.now()}-${Math.floor(
+        Math.random() * 900 + 100
+      )}`;
+      const isPartial = deductAmt < owed;
+      const desc = isPartial
+        ? `Auto-Deduct (Partial) Week ${item.week}/${order.totalWeeks} for ${order.productName} (${order.orderCode})`
+        : `Auto-Deduct Week ${item.week}/${order.totalWeeks} for ${order.productName} (${order.orderCode})`;
+
+      const debitRes = await applyServerUserEasyBuyBalanceTransaction(
+        POCKETBASE_UPSTREAM,
+        {
+          userId,
+          delta: -deductAmt,
+          type: 'installment_payment',
+          reference: txRef,
+          orderId: order.orderCode || order.id,
+          description: desc,
+        },
+        suToken
+      );
+
+      if (!debitRes.ok) {
+        failed += 1;
+        break;
+      }
+
+      // Capture EasyBuy balance before/after for this installment debit
+      const ebBalanceBefore = availableBalance;
+      availableBalance = Math.max(0, Math.round(debitRes.newBalance));
+      const ebBalanceAfter = availableBalance;
+      totalDeducted += deductAmt;
+
+      const nowIso = new Date().toISOString();
+      const nextPaid = Math.min(item.amount, item.amount_paid + deductAmt);
+      const nextRemaining = Math.max(0, item.amount - nextPaid);
+      const isNowFullyPaid = nextRemaining <= 0;
+      const nextStatus: ServerEasyBuyInstallmentStatus = isNowFullyPaid
+        ? 'PAID'
+        : 'PARTIALLY PAID';
+
+      const updatedSchedule = order.schedule.map((s, idx) =>
+        idx === itemIdx
+          ? {
+              ...s,
+              amount_paid: nextPaid,
+              amount_remaining: nextRemaining,
+              paid: isNowFullyPaid,
+              status: nextStatus,
+              lastPaidAt: nowIso,
+              paidAt: isNowFullyPaid ? nowIso : s.paidAt,
+              txRef,
+              txRefs: [...(s.txRefs || []), txRef],
+            }
+          : s
+      );
+
+      const recomputed = recomputeOrderFromSchedule(order, updatedSchedule, nowIso, nowMs, true);
+      const savedOrder = await persistEasyBuyOrderToPb(recomputed, false, suToken);
+      orderMap.set(order.id, {
+        ...savedOrder,
+        schedule: savedOrder.schedule.map((s, idx) =>
+          normalizeServerScheduleItem(s, idx + 1, savedOrder.weeklyAmount, s.dueDate, nowMs)
+        ),
+      });
+      updatedOrderIdSet.add(savedOrder.orderCode || savedOrder.id);
+
+      const remainingOverdueAfter = computeRemainingOverdueTotal();
+
+      // Create transaction record per installment deducted (explicitly tagged to EasyBuy wallet)
+      await recordEasyBuyInstallmentTxInPb(
+        {
+          userId,
+          userPhone: order.customerPhone,
+          orderCode: order.orderCode || order.id,
+          productName: order.productName,
+          week: item.week,
+          totalWeeks: order.totalWeeks,
+          amountDeducted: deductAmt,
+          installmentAmount: item.amount,
+          installmentPaidTotal: nextPaid,
+          installmentRemaining: nextRemaining,
+          isPartial: !isNowFullyPaid,
+          status: nextStatus,
+          reference: txRef,
+          source,
+          wallet: 'easybuy',
+          balanceBefore: ebBalanceBefore,
+          balanceAfter: ebBalanceAfter,
+          idempotencyKey: txRef,
+        },
+        suToken
+      );
+
+      // Notify customer per installment deducted showing amount deducted & remaining overdue balance
+      if (savedOrder.status === 'completed') {
+        notifySingleEasyBuyUserInPb(
+          userId,
+          `EasyBuy Completed — ${order.productName}`,
+          `₦${deductAmt.toLocaleString('en-NG')} deducted for Week ${item.week}/${order.totalWeeks} (${order.orderCode}). Your EasyBuy order is fully paid! Remaining overdue balance: ₦${remainingOverdueAfter.toLocaleString('en-NG')}.`,
+          suToken,
+          { orderId: order.orderCode, week: item.week, deducted: deductAmt, remainingOverdueAfter }
+        ).catch(() => {});
+      } else if (isNowFullyPaid) {
+        notifySingleEasyBuyUserInPb(
+          userId,
+          `EasyBuy Week ${item.week} Paid`,
+          `₦${deductAmt.toLocaleString('en-NG')} deducted for Week ${item.week}/${order.totalWeeks} of ${order.productName} (${order.orderCode}). Remaining overdue balance: ₦${remainingOverdueAfter.toLocaleString('en-NG')}.`,
+          suToken,
+          { orderId: order.orderCode, week: item.week, deducted: deductAmt, remainingOverdueAfter }
+        ).catch(() => {});
+      } else {
+        notifySingleEasyBuyUserInPb(
+          userId,
+          `EasyBuy Partial Payment — Week ${item.week}`,
+          `₦${deductAmt.toLocaleString('en-NG')} deducted toward Week ${item.week}/${order.totalWeeks} of ${order.productName} (${order.orderCode}). Week ${item.week} remaining: ₦${nextRemaining.toLocaleString('en-NG')}. Total overdue remaining: ₦${remainingOverdueAfter.toLocaleString('en-NG')}.`,
+          suToken,
+          {
+            orderId: order.orderCode,
+            week: item.week,
+            deducted: deductAmt,
+            installmentRemaining: nextRemaining,
+            remainingOverdueAfter,
+          }
+        ).catch(() => {});
+      }
+
+      deductions.push({
+        orderId: order.id,
+        orderCode: order.orderCode || order.id,
+        productName: order.productName,
+        week: item.week,
+        totalWeeks: order.totalWeeks,
+        deducted: deductAmt,
+        installmentAmount: item.amount,
+        installmentPaid: nextPaid,
+        installmentRemaining: nextRemaining,
+        isPartial: !isNowFullyPaid,
+        status: nextStatus,
+        reference: txRef,
+        remainingOverdueAfter,
+      });
+
+      if (isNowFullyPaid) succeeded += 1;
+      else partialCount += 1;
+    }
+
+    // Any remaining unpaid overdue orders when balance hit 0 stay marked OVERDUE (no penalty)
+    if (availableBalance <= 0) {
+      for (const order of orderMap.values()) {
+        const hasOverdue = order.schedule.some(
+          (it) => !it.paid && it.amount_remaining > 0 && Date.parse(it.dueDate) <= nowMs
+        );
+        if (hasOverdue && order.status !== 'overdue') {
+          await syncOrderOverdueStatusIfNeeded(order, suToken);
+        }
+      }
+    }
+
+    return {
+      skipped: false,
+      checked: dueQueue.length,
+      succeeded,
+      partialCount,
+      failed,
+      totalDeducted,
+      walletBalanceAfter: availableBalance,
+      deductions,
+      updatedOrderIds: Array.from(updatedOrderIdSet),
+    };
   }
 
-  // Scheduled Auto-Deduct Check (runs automatically every 15 minutes when Admin toggle is ON)
+  async function processEasyBuyAutoDeduct(
+    suToken: string | null,
+    specificUserId?: string,
+    userToken?: string,
+    options?: { source?: string; triggerRef?: string }
+  ): Promise<AutoDeductRunResult> {
+    const settings = await fetchEasyBuySettingsFromPb(suToken);
+    if (!settings.autoDeductEnabled) {
+      return {
+        skipped: true,
+        checked: 0,
+        succeeded: 0,
+        partialCount: 0,
+        failed: 0,
+        totalDeducted: 0,
+        walletBalanceAfter: 0,
+        deductions: [],
+        updatedOrderIds: [],
+      };
+    }
+
+    const runForUser = async (uid: string, ordersForUser: ServerEasyBuyOrder[]) => {
+      const prev = autoDeductUserLocks.get(uid) || Promise.resolve();
+      const job = prev
+        .catch(() => {})
+        .then(() =>
+          runEasyBuyAutoDeductForSingleUser(
+            uid,
+            ordersForUser,
+            suToken,
+            userToken,
+            options?.source || 'auto_deduct',
+            options?.triggerRef
+          )
+        );
+      autoDeductUserLocks.set(uid, job);
+      try {
+        return await job;
+      } finally {
+        if (autoDeductUserLocks.get(uid) === job) {
+          autoDeductUserLocks.delete(uid);
+        }
+      }
+    };
+
+    const allOrders = await fetchEasyBuyOrdersFromPb(suToken, specificUserId, userToken);
+    if (specificUserId) {
+      return await runForUser(specificUserId, allOrders.filter((o) => o.userId === specificUserId));
+    }
+
+    // Group orders by user and run serialized per user
+    const byUser = new Map<string, ServerEasyBuyOrder[]>();
+    for (const o of allOrders) {
+      if (!o.userId) continue;
+      if (!byUser.has(o.userId)) byUser.set(o.userId, []);
+      byUser.get(o.userId)!.push(o);
+    }
+
+    const agg: AutoDeductRunResult = {
+      skipped: false,
+      checked: 0,
+      succeeded: 0,
+      partialCount: 0,
+      failed: 0,
+      totalDeducted: 0,
+      walletBalanceAfter: 0,
+      deductions: [],
+      updatedOrderIds: [],
+    };
+    for (const [uid, list] of byUser.entries()) {
+      const res = await runForUser(uid, list);
+      agg.checked += res.checked;
+      agg.succeeded += res.succeeded;
+      agg.partialCount += res.partialCount;
+      agg.failed += res.failed;
+      agg.totalDeducted += res.totalDeducted;
+      agg.deductions.push(...res.deductions);
+      agg.updatedOrderIds.push(...res.updatedOrderIds);
+    }
+    return agg;
+  }
+
+  // Scheduled Auto-Deduct Check (runs automatically every 15 minutes + daily catch-up when Admin toggle is ON)
   setInterval(async () => {
     try {
       const suToken = await resolveServerPbSuperuserToken({ headers: {} } as Request, false);
       if (!suToken) return;
-      await processEasyBuyAutoDeduct(suToken);
+      await processEasyBuyAutoDeduct(suToken, undefined, undefined, { source: 'scheduled_check' });
     } catch {
       // non-fatal background tick
     }
@@ -11159,7 +11795,7 @@ export function createApp() {
           fetchEasyBuyOrdersFromPb(suToken),
         ]);
         const orders = await Promise.all(
-          rawOrders.map((o) => syncOrderOverduePenaltyIfNeeded(o, settings.lateFee || 1000, suToken))
+          rawOrders.map((o) => syncOrderOverdueStatusIfNeeded(o, suToken))
         );
         res.json({ success: true, applications, orders });
         return;
@@ -11187,7 +11823,7 @@ export function createApp() {
         getServerUserMainBalance(caller.id, suToken, caller.token),
       ]);
       const orders = await Promise.all(
-        rawOrders.map((o) => syncOrderOverduePenaltyIfNeeded(o, settings.lateFee || 1000, suToken))
+        rawOrders.map((o) => syncOrderOverdueStatusIfNeeded(o, suToken))
       );
       const saleCredit = await buildCanonicalUserSaleCredit(caller.id, suToken, caller.token, {
         balInfo,
@@ -11201,7 +11837,11 @@ export function createApp() {
         success: true,
         userId: caller.id,
         userUID: caller.uid,
+        vtuBalance: Math.max(0, Math.round(Number(balInfo.balance || 0))),
         easybuyBalance: saleCredit.easyBuyBalance,
+        stars: saleCredit.stars,
+        starLevel: saleCredit.starLevel,
+        balanceVersion: saleCredit.balanceVersion || Date.now(),
         monnifyAccount: ebWal.monnifyAccount,
         saleCredit,
         applications,
@@ -11344,7 +11984,8 @@ export function createApp() {
         fetchEasyBuyOrdersFromPb(suToken, caller.id, caller.token),
         fetchEasyBuyApplicationsFromPb(suToken, caller.id, caller.token),
       ]);
-      const starInfo = computeServerUserStars(balInfo.txCount);
+      await loadStarLevelsFromPb(POCKETBASE_UPSTREAM, suToken, false);
+      const starInfo = computeServerUserStars(balInfo.txCount, getCachedStarLevels());
       const starRule = settings.starLimits.find((s) => s.stars === starInfo.stars);
       const preCredit = await buildCanonicalUserSaleCredit(caller.id, suToken, caller.token, {
         balInfo,
@@ -11936,7 +12577,7 @@ export function createApp() {
       res.json({
         success: true,
         ...result,
-        message: `Auto-Deduct Check Complete: ${result.checked} due order(s) checked • ${result.succeeded} paid • ${result.failed} insufficient EasyBuy Balance.`,
+        message: `Auto-Deduct Check Complete: ${result.checked} due installment(s) checked • ${result.succeeded} paid • ${result.partialCount} partial • ₦${result.totalDeducted.toLocaleString('en-NG')} deducted • ${result.failed} unpaid.`,
       });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Auto-Deduct run failed.' });
@@ -11982,16 +12623,22 @@ export function createApp() {
         return;
       }
 
-      // Sync any overdue fee first (₦1,000/week)
-      target = await syncOrderOverduePenaltyIfNeeded(target, settings.lateFee || 1000, suToken);
+      // Sync overdue status only (no penalty is ever added)
+      target = await syncOrderOverdueStatusIfNeeded(target, suToken);
 
-      const nextWeekNumber = Math.min(target.totalWeeks, target.paidWeeks + 1);
-      const isLastWeek = nextWeekNumber >= target.totalWeeks;
+      const nowMs = Date.now();
+      const normalizedSchedule = (target.schedule || []).map((s, idx) =>
+        normalizeServerScheduleItem(s, idx + 1, target.weeklyAmount, s.dueDate, nowMs)
+      );
+      const nextUnpaid = normalizedSchedule
+        .filter((s) => !s.paid && s.amount_remaining > 0)
+        .sort((a, b) => (Date.parse(a.dueDate) || 0) - (Date.parse(b.dueDate) || 0))[0];
+      const nextWeekNumber = nextUnpaid ? nextUnpaid.week : Math.min(target.totalWeeks, target.paidWeeks + 1);
       const payAmount =
         mode === 'full'
           ? target.remainingBalance
-          : isLastWeek
-          ? target.remainingBalance
+          : nextUnpaid
+          ? Math.min(target.remainingBalance, nextUnpaid.amount_remaining)
           : Math.min(target.remainingBalance, target.weeklyAmount);
 
       const ebWal = await getServerUserEasyBuyBalance(POCKETBASE_UPSTREAM, caller.id, suToken, caller.token);
@@ -12036,39 +12683,42 @@ export function createApp() {
       }
 
       const nowIso = new Date().toISOString();
-      const newRemaining = Math.max(0, target.remainingBalance - payAmount);
-      const newPaidWeeks =
-        mode === 'full' || newRemaining <= 0
-          ? target.totalWeeks
-          : Math.min(target.totalWeeks, target.paidWeeks + 1);
-      const isCompleted = newRemaining <= 0 || newPaidWeeks >= target.totalWeeks;
-
-      const updatedSchedule = (target.schedule || []).map((item) => {
+      const updatedSchedule = normalizedSchedule.map((item) => {
         if (item.paid) return item;
-        if (isCompleted || item.week <= newPaidWeeks) {
-          return { ...item, paid: true, paidAt: nowIso, txRef };
+        if (mode === 'full') {
+          return {
+            ...item,
+            amount_paid: item.amount,
+            amount_remaining: 0,
+            paid: true,
+            status: 'PAID' as ServerEasyBuyInstallmentStatus,
+            paidAt: nowIso,
+            lastPaidAt: nowIso,
+            txRef,
+            txRefs: [...(item.txRefs || []), txRef],
+          };
+        }
+        if (nextUnpaid && item.week === nextUnpaid.week) {
+          const nextPaid = Math.min(item.amount, item.amount_paid + payAmount);
+          const nextRem = Math.max(0, item.amount - nextPaid);
+          const nowPaid = nextRem <= 0;
+          return {
+            ...item,
+            amount_paid: nextPaid,
+            amount_remaining: nextRem,
+            paid: nowPaid,
+            status: (nowPaid ? 'PAID' : 'PARTIALLY PAID') as ServerEasyBuyInstallmentStatus,
+            paidAt: nowPaid ? nowIso : item.paidAt,
+            lastPaidAt: nowIso,
+            txRef,
+            txRefs: [...(item.txRefs || []), txRef],
+          };
         }
         return item;
       });
 
-      // Next Due = last payment date + 7 days
-      const nextDueDate = isCompleted
-        ? nowIso
-        : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-
-      const updatedOrder: ServerEasyBuyOrder = {
-        ...target,
-        paidWeeks: newPaidWeeks,
-        remainingBalance: isCompleted ? 0 : newRemaining,
-        remainingAmount: isCompleted ? 0 : newRemaining,
-        status: isCompleted ? 'completed' : 'active',
-        daysOverdue: 0,
-        lastPaymentDate: nowIso,
-        nextDueDate,
-        nextDue: isCompleted ? 'Completed' : nextDueDate.split('T')[0],
-        completedAt: isCompleted ? nowIso : undefined,
-        schedule: updatedSchedule,
-      };
+      const updatedOrder = recomputeOrderFromSchedule(target, updatedSchedule, nowIso, nowMs, true);
+      const isCompleted = updatedOrder.status === 'completed';
 
       const savedOrder = await persistEasyBuyOrderToPb(updatedOrder, false, suToken);
       const saleCredit = await buildCanonicalUserSaleCredit(caller.id, suToken, caller.token);
@@ -12082,16 +12732,18 @@ export function createApp() {
         ).catch(() => {});
       }
 
+      res.setHeader('Cache-Control', 'no-store');
       res.json({
         success: true,
         order: savedOrder,
         paidAmount: payAmount,
         newEasyBuyBalance: debitRes.newBalance,
+        balanceVersion: saleCredit.balanceVersion || Date.now(),
         completed: isCompleted,
         saleCredit,
         message: isCompleted
           ? `EasyBuy Completed! ₦${payAmount.toLocaleString()} paid from EasyBuy Balance — ${target.productName} is now fully paid.`
-          : `₦${payAmount.toLocaleString()} paid from EasyBuy Balance (Week ${newPaidWeeks}/${target.totalWeeks}). Remaining Goods Payment: ₦${savedOrder.remainingBalance.toLocaleString()}.`,
+          : `₦${payAmount.toLocaleString()} paid from EasyBuy Balance (Week ${nextWeekNumber}/${target.totalWeeks}). Remaining Goods Payment: ₦${savedOrder.remainingBalance.toLocaleString()}.`,
       });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to process EasyBuy Payment.' });
@@ -12127,21 +12779,18 @@ export function createApp() {
 
       if (action === 'toggle_overdue') {
         const makeOverdue = target.status !== 'overdue';
-        const penaltyDelta = makeOverdue ? Math.max(0, settings.lateFee || 1000) : 0;
         const updated: ServerEasyBuyOrder = {
           ...target,
           status: makeOverdue ? 'overdue' : 'active',
-          penaltyAmount: target.penaltyAmount + penaltyDelta,
-          overdueWeeksApplied: makeOverdue ? target.overdueWeeksApplied + 1 : target.overdueWeeksApplied,
-          remainingBalance: target.remainingBalance + penaltyDelta,
-          remainingAmount: target.remainingBalance + penaltyDelta,
+          penaltyAmount: 0,
+          overdueWeeksApplied: 0,
         };
         const saved = await persistEasyBuyOrderToPb(updated, false, suToken);
         res.json({
           success: true,
           order: saved,
           message: makeOverdue
-            ? `Order marked OVERDUE (+₦${penaltyDelta.toLocaleString()} penalty added).`
+            ? `Order marked OVERDUE (no penalty applied).`
             : `Order marked ACTIVE.`,
         });
         return;
@@ -12152,34 +12801,36 @@ export function createApp() {
           res.status(400).json({ success: false, message: 'Order is already completed.' });
           return;
         }
-        const nowIso = new Date().toISOString();
-        const nextWeek = Math.min(target.totalWeeks, target.paidWeeks + 1);
-        const payAmt =
-          nextWeek >= target.totalWeeks
-            ? target.remainingBalance
-            : Math.min(target.remainingBalance, target.weeklyAmount);
-        const newRemaining = Math.max(0, target.remainingBalance - payAmt);
-        const isCompleted = newRemaining <= 0 || nextWeek >= target.totalWeeks;
-        const nextDueDate = isCompleted
-          ? nowIso
-          : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-        const updatedSchedule = (target.schedule || []).map((s) =>
-          !s.paid && (isCompleted || s.week <= nextWeek) ? { ...s, paid: true, paidAt: nowIso } : s
+        const nowMs = Date.now();
+        const nowIso = new Date(nowMs).toISOString();
+        const normSched = (target.schedule || []).map((s, idx) =>
+          normalizeServerScheduleItem(s, idx + 1, target.weeklyAmount, s.dueDate, nowMs)
         );
+        const nextUnpaid = normSched
+          .filter((s) => !s.paid && s.amount_remaining > 0)
+          .sort((a, b) => (Date.parse(a.dueDate) || 0) - (Date.parse(b.dueDate) || 0))[0];
+        const payAmt = nextUnpaid
+          ? Math.min(target.remainingBalance, nextUnpaid.amount_remaining)
+          : Math.min(target.remainingBalance, target.weeklyAmount);
+        const updatedSchedule = normSched.map((s) => {
+          if (nextUnpaid && s.week === nextUnpaid.week) {
+            const nextPaid = Math.min(s.amount, s.amount_paid + payAmt);
+            const nextRem = Math.max(0, s.amount - nextPaid);
+            const done = nextRem <= 0;
+            return {
+              ...s,
+              amount_paid: nextPaid,
+              amount_remaining: nextRem,
+              paid: done,
+              status: (done ? 'PAID' : 'PARTIALLY PAID') as ServerEasyBuyInstallmentStatus,
+              paidAt: done ? nowIso : s.paidAt,
+              lastPaidAt: nowIso,
+            };
+          }
+          return s;
+        });
 
-        const updated: ServerEasyBuyOrder = {
-          ...target,
-          paidWeeks: isCompleted ? target.totalWeeks : nextWeek,
-          remainingBalance: isCompleted ? 0 : newRemaining,
-          remainingAmount: isCompleted ? 0 : newRemaining,
-          status: isCompleted ? 'completed' : 'active',
-          daysOverdue: 0,
-          lastPaymentDate: nowIso,
-          nextDueDate,
-          nextDue: isCompleted ? 'Completed' : nextDueDate.split('T')[0],
-          completedAt: isCompleted ? nowIso : undefined,
-          schedule: updatedSchedule,
-        };
+        const updated = recomputeOrderFromSchedule(target, updatedSchedule, nowIso, nowMs, true);
         const saved = await persistEasyBuyOrderToPb(updated, false, suToken);
         const saleCredit = await buildCanonicalUserSaleCredit(target.userId, suToken);
         res.json({
@@ -12395,6 +13046,46 @@ export function createApp() {
         const exactBalance = computeServerWalletBalanceFromTransactions(rawUserTxs, oldBalance);
 
         if (Math.abs(oldBalance - exactBalance) >= 1) {
+          const delta = Math.round(exactBalance - oldBalance);
+          const adjRef = `ADJ-AUDIT-${Date.now()}-${uid.slice(0, 6).toUpperCase()}`;
+          // Always record a visible ADJUSTMENT transaction before changing any wallet balance — never edit silently
+          const adjTxRes = await fetch(
+            `${POCKETBASE_UPSTREAM}/api/collections/transactions/records`,
+            {
+              method: 'POST',
+              headers: authHeaders,
+              body: JSON.stringify({
+                user_id: uid,
+                user_phone: String(u.phone || ''),
+                type: 'ADJUSTMENT',
+                direction: delta >= 0 ? 'CREDIT' : 'DEBIT',
+                wallet: 'vtu',
+                category: 'adjustment',
+                title: 'Balance Adjustment',
+                service: 'Balance Correction',
+                details: `balance correction after audit (${delta >= 0 ? '+' : ''}₦${delta.toLocaleString('en-NG')})`,
+                amount: Math.abs(delta),
+                profit: 0,
+                provider_cost: 0,
+                status: 'completed',
+                reference: adjRef,
+                idempotency_key: adjRef,
+                balance_before: oldBalance,
+                balance_after: exactBalance,
+                created_at: new Date().toISOString(),
+                metadata: {
+                  wallet: 'vtu',
+                  idempotency_key: adjRef,
+                  balance_before: oldBalance,
+                  balance_after: exactBalance,
+                  reason: 'balance correction after audit',
+                  adjusted_by: caller.staffName,
+                },
+              }),
+            }
+          );
+          if (!adjTxRes.ok) continue;
+
           const patchRes = await fetch(
             `${POCKETBASE_UPSTREAM}/api/collections/users/records/${encodeURIComponent(uid)}`,
             {
@@ -12410,7 +13101,7 @@ export function createApp() {
               phone: String(u.phone || ''),
               previousBalance: oldBalance,
               correctedBalance: exactBalance,
-              delta: exactBalance - oldBalance,
+              delta,
             });
           }
         }
@@ -12600,7 +13291,13 @@ export function createApp() {
     suToken: string | null,
     userToken?: string,
     preloaded?: {
-      balInfo?: { balance: number; txCount: number; userRow?: any };
+      balInfo?: {
+        balance: number;
+        txCount: number;
+        stars?: 1 | 2 | 3 | 4 | 5;
+        starLevel?: string;
+        userRow?: any;
+      };
       ebWal?: { balance: number };
       settings?: ServerEasyBuySettings;
       orders?: ServerEasyBuyOrder[];
@@ -12625,7 +13322,12 @@ export function createApp() {
         : fetchEasyBuyApplicationsFromPb(suToken, userId, userToken),
     ]);
 
-    const starInfo = computeServerUserStars(balInfo.txCount);
+    // Single Source of Truth for stars: live Admin star levels + qualifying successful transactions only
+    await loadStarLevelsFromPb(POCKETBASE_UPSTREAM, suToken, false);
+    const starInfo =
+      balInfo.stars && balInfo.starLevel
+        ? { stars: balInfo.stars, level: balInfo.starLevel }
+        : computeServerUserStars(balInfo.txCount, getCachedStarLevels());
     const starRule = settings.starLimits.find((s) => s.stars === starInfo.stars);
     const customApproved = Number(
       balInfo.userRow?.easybuy_approved_credit || balInfo.userRow?.sale_credit_limit || 0
@@ -12655,9 +13357,7 @@ export function createApp() {
       const orderTotal = Math.max(
         0,
         Math.round(
-          Number(o.sellPrice || 0) +
-            Number(o.interestFee || 0) +
-            Number(o.penaltyAmount || 0)
+          Number(o.sellPrice || 0) + Number(o.interestFee || 0)
         )
       );
       const isCompleted =
@@ -12701,6 +13401,8 @@ export function createApp() {
       goodsCreditAvailable,
       pendingReservedTotal,
       stars: starInfo.stars,
+      starLevel: starInfo.level,
+      balanceVersion: Date.now(),
       eligible: Boolean(totalApprovedCredit > 0 && (starRule?.eligible || customApproved > 0)),
       activeOrdersCount,
       pendingAppsCount: pendingApps.length,
@@ -12724,8 +13426,7 @@ export function createApp() {
     getGoodsSummaryForUser: async (userId, suToken, userToken) => {
       return await buildCanonicalUserSaleCredit(userId, suToken, userToken);
     },
-    onMonnifyDepositCheckAutoDeduct: async ({ userId, amount, sourceBank }, suToken) => {
-      // EasyBuy Balance stays intact until Auto-Deduct is ON AND an order's Next Due Date has arrived
+    onMonnifyDepositCheckAutoDeduct: async ({ userId, amount, reference, sourceBank }, suToken) => {
       notifySingleEasyBuyUserInPb(
         userId,
         `EasyBuy Balance Credited (Monnify)`,
@@ -12735,19 +13436,25 @@ export function createApp() {
         suToken
       ).catch(() => {});
 
-      const beforeWal = await getServerUserEasyBuyBalance(POCKETBASE_UPSTREAM, userId, suToken);
-      const autoRes = await processEasyBuyAutoDeduct(suToken, userId).catch(() => ({
+      const autoRes = await processEasyBuyAutoDeduct(suToken, userId, undefined, {
+        source: 'monnify_webhook',
+        triggerRef: reference,
+      }).catch(() => ({
         skipped: true,
+        duplicate: false,
         checked: 0,
         succeeded: 0,
+        partialCount: 0,
         failed: 0,
+        totalDeducted: 0,
+        walletBalanceAfter: 0,
+        deductions: [],
+        updatedOrderIds: [],
       }));
-      const afterWal = await getServerUserEasyBuyBalance(POCKETBASE_UPSTREAM, userId, suToken);
-      const applied = Math.max(0, Math.round(beforeWal.balance - afterWal.balance));
 
       return {
-        autoDeductApplied: autoRes.succeeded > 0 ? applied : 0,
-        updatedOrderIds: [],
+        autoDeductApplied: autoRes.totalDeducted,
+        updatedOrderIds: autoRes.updatedOrderIds,
       };
     },
   });
@@ -12834,6 +13541,198 @@ export function createApp() {
       const summary = await buildCanonicalUserSaleCredit(userId, suToken, userToken);
       return Math.max(0, Math.round(Number(summary?.remainingGoodsPayment || 0)));
     },
+  });
+
+  registerWalletTransferSwapRoutes(app, {
+    pocketbaseUpstream: POCKETBASE_UPSTREAM,
+    resolveServerPbSuperuserToken: async (req, allowIncomingHeader = false) => {
+      try {
+        const token = await resolveServerPbSuperuserToken(req, allowIncomingHeader);
+        return token || null;
+      } catch {
+        return null;
+      }
+    },
+    resolveAuthenticatedPbUser: (req) => resolveAuthenticatedPbUser(req),
+    resolveAdminCaller: async (req) => {
+      const staffCaller = await resolveStaffCaller(req);
+      if (
+        staffCaller &&
+        (staffCaller.isPbSuperAdmin ||
+          ['super_admin', 'admin_manager', 'admin', 'manager', 'finance'].includes(
+            staffCaller.role
+          ))
+      ) {
+        return {
+          staffId: staffCaller.staffId,
+          staffName: staffCaller.staffName,
+          role: staffCaller.role,
+          isPbSuperAdmin: Boolean(staffCaller.isPbSuperAdmin),
+        };
+      }
+      const ebCaller = resolveEasyBuyStaffFromRequest(req);
+      if (ebCaller && ebCaller.role === 'easybuy_ceo' && !ebCaller.isDemoImpersonation) {
+        return {
+          staffId: ebCaller.staffId,
+          staffName: ebCaller.name,
+          role: ebCaller.role,
+          isPbSuperAdmin: false,
+        };
+      }
+      return null;
+    },
+    getServerUserMainBalance: (userId, suToken, userToken) =>
+      getServerUserMainBalance(userId, suToken, userToken),
+    onEasyBuyWalletCredited: async ({ userId, reference, source }, suToken) => {
+      const autoRes = await processEasyBuyAutoDeduct(suToken, userId, undefined, {
+        source,
+        triggerRef: reference,
+      });
+      const wal = await getServerUserEasyBuyBalance(POCKETBASE_UPSTREAM, userId, suToken);
+      return {
+        autoDeductApplied: autoRes.totalDeducted,
+        easyBuyBalanceAfter: wal.balance,
+        deductions: autoRes.deductions,
+      };
+    },
+  });
+
+  // Manual Admin EasyBuy Wallet Credit (immediately triggers multi-overdue auto-deduct)
+  const processedAdminEasyBuyCredits = new Set<string>();
+  app.post('/api/admin/easybuy/wallet/credit', async (req: Request, res: Response) => {
+    try {
+      const staffCaller = await resolveStaffCaller(req);
+      const ebCaller = staffCaller ? null : resolveEasyBuyStaffFromRequest(req);
+      const isPbAdmin = staffCaller || ebCaller ? false : await verifyCallerIsPocketBaseAdmin(req);
+      const allowed =
+        isPbAdmin ||
+        ebCaller?.role === 'easybuy_ceo' ||
+        (Boolean(staffCaller) &&
+          ['super_admin', 'admin_manager', 'finance_officer', 'branch_manager'].includes(
+            staffCaller!.role
+          ));
+      if (!allowed) {
+        res.status(staffCaller || ebCaller ? 403 : 401).json({
+          success: false,
+          message: 'Admin authentication required to credit EasyBuy Wallet.',
+        });
+        return;
+      }
+
+      const userId = String(req.body?.userId || '').trim();
+      const amount = Math.round(Number(req.body?.amount || 0));
+      const note = String(req.body?.note || 'Manual Admin EasyBuy Wallet Credit').trim().slice(0, 200);
+      const providedRef = String(req.body?.reference || '').trim();
+      const reference = providedRef || `EB-ADMIN-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`;
+
+      if (!userId || !Number.isFinite(amount) || amount <= 0 || amount > 50_000_000) {
+        res.status(400).json({
+          success: false,
+          message: 'Valid userId and positive credit amount are required.',
+        });
+        return;
+      }
+
+      const suToken = await resolveServerPbSuperuserToken(req, isPbAdmin);
+      if (!suToken) {
+        res.status(503).json({ success: false, message: 'Server database credentials unavailable.' });
+        return;
+      }
+
+      if (providedRef && processedAdminEasyBuyCredits.has(providedRef)) {
+        const wal = await getServerUserEasyBuyBalance(POCKETBASE_UPSTREAM, userId, suToken);
+        res.json({
+          success: true,
+          duplicate: true,
+          reference,
+          easybuyBalance: wal.balance,
+          autoDeductApplied: 0,
+          deductions: [],
+          message: 'This credit reference was already processed.',
+        });
+        return;
+      }
+
+      const actorName = staffCaller?.staffName || ebCaller?.name || 'Admin';
+      const creditRes = await applyServerUserEasyBuyBalanceTransaction(
+        POCKETBASE_UPSTREAM,
+        {
+          userId,
+          delta: amount,
+          type: 'admin_credit',
+          reference,
+          description: `${note} (by ${actorName})`,
+        },
+        suToken
+      );
+      if (!creditRes.ok) {
+        res.status(500).json({
+          success: false,
+          message: creditRes.error || 'Failed to credit EasyBuy wallet.',
+        });
+        return;
+      }
+      if (providedRef) processedAdminEasyBuyCredits.add(providedRef);
+
+      // Record credit transaction in PocketBase
+      fetch(`${POCKETBASE_UPSTREAM}/api/collections/transactions/records`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Authorization: `Bearer ${suToken}`,
+        },
+        body: JSON.stringify({
+          user_id: userId,
+          type: 'EASYBUY_ADMIN_CREDIT',
+          direction: 'CREDIT',
+          category: 'easybuy',
+          title: 'EasyBuy Wallet Credit',
+          service: 'EasyBuy',
+          details: `${note} (by ${actorName}) • Ref: ${reference}`,
+          amount,
+          profit: 0,
+          provider_cost: 0,
+          status: 'completed',
+          reference,
+          created_at: new Date().toISOString(),
+        }),
+      }).catch(() => {});
+
+      notifySingleEasyBuyUserInPb(
+        userId,
+        `EasyBuy Balance Credited`,
+        `₦${amount.toLocaleString('en-NG')} was added to your EasyBuy Balance (${reference}).`,
+        suToken
+      ).catch(() => {});
+
+      // Immediately trigger multi-overdue auto-deduct!
+      const autoRes = await processEasyBuyAutoDeduct(suToken, userId, undefined, {
+        source: 'admin_credit',
+        triggerRef: reference,
+      });
+      const walAfter = await getServerUserEasyBuyBalance(POCKETBASE_UPSTREAM, userId, suToken);
+
+      res.json({
+        success: true,
+        reference,
+        creditedAmount: amount,
+        easybuyBalanceBefore: creditRes.newBalance - amount,
+        easybuyBalanceAfterCredit: creditRes.newBalance,
+        easybuyBalance: walAfter.balance,
+        autoDeductApplied: autoRes.totalDeducted,
+        deductions: autoRes.deductions,
+        message:
+          autoRes.totalDeducted > 0
+            ? `Credited ₦${amount.toLocaleString('en-NG')}. ₦${autoRes.totalDeducted.toLocaleString('en-NG')} auto-deducted toward overdue installment(s). Remaining wallet balance: ₦${walAfter.balance.toLocaleString('en-NG')}.`
+            : `Credited ₦${amount.toLocaleString('en-NG')} to EasyBuy Balance.`,
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        message: err?.message || 'Admin EasyBuy wallet credit failed.',
+      });
+    }
   });
 
   registerStarLevelsRoutes(app, {
@@ -13073,14 +13972,641 @@ export function createApp() {
     }
   });
 
+  async function clearLegacyEasyBuyPenaltiesOnBoot(suToken: string) {
+    const report: Record<string, any> = {
+      ranAt: new Date().toISOString(),
+      targetOrderCode: 'EB-ORD-343891',
+      targetOrderBefore: null,
+      targetOrderAfter: null,
+      totalOrdersScanned: 0,
+      ordersCleanedCount: 0,
+      ordersCleaned: [],
+      settingsUpdated: false,
+      penaltyTransactionsScanned: 0,
+      penaltyTransactionsReversed: [],
+      monnifyLedgerPenaltiesFound: [],
+      errors: [],
+    };
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${suToken}`,
+    };
+
+    try {
+      // 1. Force lateFee = 0 in persisted easybuy_settings default record
+      const settingsRes = await fetch(
+        `${POCKETBASE_UPSTREAM}/api/collections/easybuy_settings/records?perPage=50`,
+        { method: 'GET', headers }
+      );
+      if (settingsRes.ok) {
+        const sData = (await settingsRes.json()) as any;
+        const sItems: any[] = Array.isArray(sData?.items) ? sData.items : [];
+        const defaultRow = sItems.find((x) => String(x.settingKey || '') === 'default');
+        if (defaultRow?.id) {
+          try {
+            const parsed = JSON.parse(String(defaultRow.settingsJson || '{}'));
+            if (Number(parsed?.lateFee || 0) !== 0) {
+              parsed.lateFee = 0;
+              parsed.updatedAt = new Date().toISOString();
+              parsed.updatedBy = 'System (Penalties Removed)';
+              const patchS = await fetch(
+                `${POCKETBASE_UPSTREAM}/api/collections/easybuy_settings/records/${encodeURIComponent(defaultRow.id)}`,
+                {
+                  method: 'PATCH',
+                  headers,
+                  body: JSON.stringify({ settingsJson: JSON.stringify(parsed) }),
+                }
+              );
+              if (patchS.ok) {
+                report.settingsUpdated = true;
+                memoryEasyBuySettings = normalizeServerEasyBuySettings({ ...parsed, id: defaultRow.id });
+              }
+            }
+          } catch (e: any) {
+            report.errors.push(`settings_parse: ${e?.message || e}`);
+          }
+        }
+
+        // Check monnify ledger for any legacy penalty entries
+        const monnifyRow = sItems.find((x) => String(x.settingKey || '') === 'naznet_monnify_easybuy_v1');
+        if (monnifyRow?.id && monnifyRow.settingsJson) {
+          try {
+            const mParsed = JSON.parse(String(monnifyRow.settingsJson));
+            const ledger: any[] = Array.isArray(mParsed?.ledger) ? mParsed.ledger : [];
+            const penaltyEntries = ledger.filter((entry) => {
+              const blob = `${entry?.type || ''} ${entry?.description || ''} ${entry?.reference || ''}`.toLowerCase();
+              return /penalt|late[\s_-]*fee/.test(blob) && entry?.status !== 'reversed';
+            });
+            if (penaltyEntries.length > 0) {
+              report.monnifyLedgerPenaltiesFound = penaltyEntries.map((e) => ({
+                id: e.id,
+                type: e.type,
+                amount: e.amount,
+                description: e.description,
+                reference: e.reference,
+                status: e.status,
+              }));
+              for (const entry of penaltyEntries) {
+                entry.status = 'reversed';
+                entry.description = `${String(entry.description || 'Penalty')} [REVERSED — overdue penalties removed]`;
+              }
+              await fetch(
+                `${POCKETBASE_UPSTREAM}/api/collections/easybuy_settings/records/${encodeURIComponent(monnifyRow.id)}`,
+                {
+                  method: 'PATCH',
+                  headers,
+                  body: JSON.stringify({ settingsJson: JSON.stringify(mParsed) }),
+                }
+              );
+            }
+          } catch (e: any) {
+            report.errors.push(`monnify_ledger: ${e?.message || e}`);
+          }
+        }
+      }
+
+      // 2. Scan and clean ALL easybuy_orders
+      let page = 1;
+      const allRawOrders: any[] = [];
+      while (page <= 20) {
+        const ordRes = await fetch(
+          `${POCKETBASE_UPSTREAM}/api/collections/easybuy_orders/records?perPage=200&page=${page}`,
+          { method: 'GET', headers }
+        );
+        if (!ordRes.ok) {
+          report.errors.push(`orders_fetch_page_${page}: HTTP ${ordRes.status}`);
+          break;
+        }
+        const oData = (await ordRes.json()) as any;
+        const items: any[] = Array.isArray(oData?.items) ? oData.items : [];
+        allRawOrders.push(...items);
+        if (items.length < 200 || page >= Number(oData?.totalPages || 1)) break;
+        page += 1;
+      }
+      report.totalOrdersScanned = allRawOrders.length;
+
+      for (const r of allRawOrders) {
+        const orderCode = String(r.orderCode || r.id || '');
+        const isTarget = orderCode === 'EB-ORD-343891' || String(r.id || '') === 'EB-ORD-343891';
+        const sellPrice = Math.max(0, Math.round(Number(r.sellPrice ?? 0) || 0));
+        const downPaymentAmount = Math.max(
+          0,
+          Math.round(Number(r.downPaymentAmount ?? r.downAmount ?? r.downPayment ?? 0) || 0)
+        );
+        const interestFee = Math.max(0, Math.round(Number(r.interestFee ?? 0) || 0));
+        const agreedTotal = sellPrice + interestFee;
+        const maxInstallmentBalance = Math.max(0, sellPrice - downPaymentAmount) + interestFee;
+        const oldPenalty = Math.max(0, Math.round(Number(r.penaltyAmount ?? 0) || 0));
+        const oldOverdueWeeks = Math.max(0, Math.round(Number(r.overdueWeeksApplied ?? 0) || 0));
+        const oldRemaining = Math.max(
+          0,
+          Math.round(Number(r.remainingBalance ?? r.remainingAmount ?? maxInstallmentBalance) || 0)
+        );
+        const status = String(r.status || 'active').toLowerCase();
+
+        let schedulePaidSum = 0;
+        let schedulePaidCount = 0;
+        let scheduleLen = 0;
+        try {
+          const sched =
+            typeof r.scheduleJson === 'string' && r.scheduleJson.trim()
+              ? JSON.parse(r.scheduleJson)
+              : Array.isArray(r.schedule)
+              ? r.schedule
+              : [];
+          if (Array.isArray(sched)) {
+            scheduleLen = sched.length;
+            for (const item of sched) {
+              if (item?.paid) {
+                schedulePaidCount += 1;
+                schedulePaidSum += Math.max(0, Math.round(Number(item.amount || 0)));
+              }
+            }
+          }
+        } catch {
+          // ignore malformed schedule
+        }
+
+        const beforeSnap = {
+          id: r.id,
+          orderCode,
+          status,
+          productName: r.productName,
+          sellPrice,
+          downPaymentAmount,
+          interestFee,
+          agreedTotal,
+          maxInstallmentBalance,
+          paidWeeks: Number(r.paidWeeks ?? 0) || 0,
+          totalWeeks: Number(r.totalWeeks ?? 0) || 0,
+          scheduleLen,
+          schedulePaidCount,
+          schedulePaidSum,
+          penaltyAmount: oldPenalty,
+          overdueWeeksApplied: oldOverdueWeeks,
+          remainingBalance: oldRemaining,
+        };
+        if (isTarget) report.targetOrderBefore = beforeSnap;
+
+        const isCompleted = status === 'completed';
+        const computedNoPenalty = isCompleted
+          ? 0
+          : Math.min(maxInstallmentBalance, Math.max(0, oldRemaining - oldPenalty));
+        const needsClean =
+          oldPenalty > 0 || oldOverdueWeeks > 0 || oldRemaining !== computedNoPenalty;
+
+        if (needsClean) {
+          const patchRes = await fetch(
+            `${POCKETBASE_UPSTREAM}/api/collections/easybuy_orders/records/${encodeURIComponent(r.id)}`,
+            {
+              method: 'PATCH',
+              headers,
+              body: JSON.stringify({
+                penaltyAmount: 0,
+                overdueWeeksApplied: 0,
+                remainingBalance: computedNoPenalty,
+              }),
+            }
+          );
+          if (patchRes.ok) {
+            const afterRow = (await patchRes.json()) as any;
+            const afterSnap = {
+              id: afterRow.id,
+              orderCode: String(afterRow.orderCode || orderCode),
+              status: String(afterRow.status || status),
+              agreedTotal,
+              penaltyAmount: Number(afterRow.penaltyAmount ?? 0) || 0,
+              overdueWeeksApplied: Number(afterRow.overdueWeeksApplied ?? 0) || 0,
+              remainingBalance: Number(afterRow.remainingBalance ?? computedNoPenalty) || 0,
+            };
+            report.ordersCleanedCount += 1;
+            report.ordersCleaned.push({ before: beforeSnap, after: afterSnap });
+            if (isTarget) report.targetOrderAfter = afterSnap;
+          } else {
+            report.errors.push(`order_patch_${orderCode}: HTTP ${patchRes.status}`);
+          }
+        } else if (isTarget) {
+          report.targetOrderAfter = {
+            ...beforeSnap,
+            note: 'already_clean_no_penalty',
+          };
+        }
+      }
+
+      // 3. Scan PocketBase transactions for any legacy EasyBuy penalty / late-fee transactions
+      let txPage = 1;
+      while (txPage <= 20) {
+        const txRes = await fetch(
+          `${POCKETBASE_UPSTREAM}/api/collections/transactions/records?perPage=200&page=${txPage}`,
+          { method: 'GET', headers }
+        );
+        if (!txRes.ok) break;
+        const txData = (await txRes.json()) as any;
+        const txItems: any[] = Array.isArray(txData?.items) ? txData.items : [];
+        report.penaltyTransactionsScanned += txItems.length;
+        for (const tx of txItems) {
+          const blob = `${tx.type || ''} ${tx.service || ''} ${tx.title || ''} ${tx.details || ''} ${tx.description || ''}`.toLowerCase();
+          const isPenaltyTx = /penalt|late[\s_-]*fee/.test(blob);
+          if (!isPenaltyTx) continue;
+          const alreadyReversed = ['rolled_back', 'reversed', 'failed'].includes(
+            String(tx.status || '').toLowerCase()
+          );
+          if (!alreadyReversed) {
+            const note = `${String(tx.details || tx.description || 'EasyBuy overdue penalty')} [REVERSED — overdue penalties removed]`;
+            const patchTx = await fetch(
+              `${POCKETBASE_UPSTREAM}/api/collections/transactions/records/${encodeURIComponent(tx.id)}`,
+              {
+                method: 'PATCH',
+                headers,
+                body: JSON.stringify({
+                  status: 'rolled_back',
+                  details: note,
+                }),
+              }
+            );
+            report.penaltyTransactionsReversed.push({
+              id: tx.id,
+              reference: tx.reference,
+              amount: tx.amount,
+              previousStatus: tx.status,
+              newStatus: patchTx.ok ? 'rolled_back' : 'patch_failed',
+            });
+          } else {
+            report.penaltyTransactionsReversed.push({
+              id: tx.id,
+              reference: tx.reference,
+              amount: tx.amount,
+              previousStatus: tx.status,
+              newStatus: tx.status,
+            });
+          }
+        }
+        if (txItems.length < 200 || txPage >= Number(txData?.totalPages || 1)) break;
+        txPage += 1;
+      }
+
+      // Refresh memory cache for orders after cleanup
+      memoryEasyBuyOrders.length = 0;
+      await fetchEasyBuyOrdersFromPb(suToken).catch(() => {});
+    } catch (e: any) {
+      report.errors.push(`fatal: ${e?.message || e}`);
+    }
+
+    try {
+      fs.writeFileSync('/tmp/eb-penalty-cleanup-report.json', JSON.stringify(report, null, 2), 'utf8');
+    } catch {
+      // non-fatal
+    }
+    console.log(
+      `[EasyBuy Penalty Cleanup] scanned=${report.totalOrdersScanned} cleaned=${report.ordersCleanedCount} txReversed=${report.penaltyTransactionsReversed.length} settingsUpdated=${report.settingsUpdated}`
+    );
+  }
+
+  let transactionsClassificationSchemaEnsured = false;
+
+  async function ensureTransactionsClassificationFieldsInPb(suToken: string | null): Promise<void> {
+    if (transactionsClassificationSchemaEnsured || !suToken) return;
+    try {
+      const colRes = await fetch(`${POCKETBASE_UPSTREAM}/api/collections/transactions`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${suToken}`, Accept: 'application/json' },
+      });
+      if (!colRes.ok) return;
+      const colData = (await colRes.json()) as any;
+      const existingFields: any[] = Array.isArray(colData?.fields)
+        ? colData.fields
+        : Array.isArray(colData?.schema)
+        ? colData.schema
+        : [];
+      const existingNames = new Set(existingFields.map((f: any) => String(f?.name || '')));
+      const needed: Array<{ name: string; type: string }> = [
+        { name: 'direction', type: 'text' },
+        { name: 'category', type: 'text' },
+        { name: 'title', type: 'text' },
+        { name: 'service', type: 'text' },
+        { name: 'wallet', type: 'text' },
+        { name: 'balance_before', type: 'number' },
+        { name: 'balance_after', type: 'number' },
+        { name: 'idempotency_key', type: 'text' },
+      ].filter((f) => !existingNames.has(f.name));
+
+      if (needed.length === 0) {
+        transactionsClassificationSchemaEnsured = true;
+        return;
+      }
+
+      const payloadKey = Array.isArray(colData?.fields) ? 'fields' : 'schema';
+      const patchRes = await fetch(`${POCKETBASE_UPSTREAM}/api/collections/transactions`, {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${suToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          [payloadKey]: [...existingFields, ...needed],
+        }),
+      });
+      if (patchRes.ok) {
+        transactionsClassificationSchemaEnsured = true;
+      }
+    } catch {
+      // non-fatal
+    }
+  }
+
+  async function runFullBalanceReconciliationAudit(suToken: string | null): Promise<any> {
+    const report: any = {
+      generatedAt: new Date().toISOString(),
+      mode: 'READ_ONLY_AUDIT',
+      totalUsers: 0,
+      totalTransactions: 0,
+      differences: [] as any[],
+      allUsersSummary: [] as any[],
+      abasFullTrace: null as any,
+      errors: [] as string[],
+    };
+    if (!suToken) {
+      report.errors.push('missing_superuser_token');
+      return report;
+    }
+    const headers = { Authorization: `Bearer ${suToken}`, Accept: 'application/json' };
+    try {
+      const users: any[] = [];
+      for (let page = 1; page <= 20; page++) {
+        const res = await fetch(
+          `${POCKETBASE_UPSTREAM}/api/collections/users/records?perPage=200&page=${page}`,
+          { headers, cache: 'no-store' }
+        );
+        if (!res.ok) break;
+        const data = (await res.json()) as any;
+        const items = Array.isArray(data?.items) ? data.items : [];
+        users.push(...items);
+        if (items.length < 200 || page >= Number(data?.totalPages || 1)) break;
+      }
+      const allTxs: any[] = [];
+      for (let page = 1; page <= 30; page++) {
+        const res = await fetch(
+          `${POCKETBASE_UPSTREAM}/api/collections/transactions/records?perPage=200&page=${page}&sort=created`,
+          { headers, cache: 'no-store' }
+        );
+        if (!res.ok) break;
+        const data = (await res.json()) as any;
+        const items = Array.isArray(data?.items) ? data.items : [];
+        allTxs.push(...items);
+        if (items.length < 200 || page >= Number(data?.totalPages || 1)) break;
+      }
+      const ebSnap = await getMonnifyEasyBuyLedgerSnapshotForAudit(POCKETBASE_UPSTREAM, suToken);
+
+      // Optional staff/commission records check
+      let staffComms: any[] = [];
+      try {
+        const cRes = await fetch(`${POCKETBASE_UPSTREAM}/api/collections/staff_commissions/records?perPage=200`, { headers });
+        if (cRes.ok) {
+          const cd = (await cRes.json()) as any;
+          staffComms = Array.isArray(cd?.items) ? cd.items : [];
+        }
+      } catch {
+        // collection may not exist
+      }
+
+      report.totalUsers = users.length;
+      report.totalTransactions = allTxs.length;
+
+      const txsByUser = new Map<string, any[]>();
+      for (const tx of allTxs) {
+        const uid = String(tx.user_id || '').trim();
+        if (!uid) continue;
+        const arr = txsByUser.get(uid) || [];
+        arr.push(tx);
+        txsByUser.set(uid, arr);
+      }
+
+      const ebByUser = new Map<string, any[]>();
+      for (const e of ebSnap.ledger) {
+        const uid = String(e.userId || '').trim();
+        if (!uid) continue;
+        const arr = ebByUser.get(uid) || [];
+        arr.push(e);
+        ebByUser.set(uid, arr);
+      }
+
+      for (const u of users) {
+        const uid = String(u.id || '').trim();
+        const name = String(u.full_name || u.name || u.username || u.email || 'User');
+        const email = String(u.email || '');
+        const userTxs = (txsByUser.get(uid) || []).slice().sort((a, b) => {
+          const ta = Date.parse(String(a.created_at || a.created || '')) || 0;
+          const tb = Date.parse(String(b.created_at || b.created || '')) || 0;
+          return ta - tb;
+        });
+
+        // 1. VTU WALLET (using wallet-scoped ledger invariant to reclassification)
+        const storedVtu = Number(u.wallet_balance ?? 0) || 0;
+        const ledgerVtu = computeServerWalletBalanceFromTransactions(userTxs, null);
+        const ebRows = userTxs.filter(
+          (t) =>
+            String(t.type || '').toUpperCase() === 'EASYBUY_PAYMENT' &&
+            !['failed', 'rolled_back', 'rejected', 'void', 'cancelled', 'canceled'].includes(
+              String(t.status || '').toLowerCase()
+            )
+        );
+        const ebTxSum = ebRows.reduce((s, t) => s + Math.abs(Number(t.amount || 0)), 0);
+        const legacyVtuEbRows = ebRows.filter((t) => {
+          const w = String(t?.wallet || t?.metadata?.wallet || '').trim().toLowerCase();
+          const src = String(t?.metadata?.source || '').trim().toLowerCase();
+          return (
+            w !== 'easybuy' &&
+            ![
+              'scheduled_check',
+              'monnify_webhook',
+              'swap_in',
+              'admin_credit',
+              'easybuy_wallet',
+              'easybuy_auto_deduct',
+              'manual_easybuy',
+            ].includes(src)
+          );
+        });
+        const legacyVtuEbSum = legacyVtuEbRows.reduce((s, t) => s + Math.abs(Number(t.amount || 0)), 0);
+
+        // 2. EASYBUY WALLET (from Monnify EasyBuy ledger)
+        const storedEb = Number(u.easybuy_balance ?? 0) || 0;
+        const userEbLedger = ebByUser.get(uid) || [];
+        let ledgerEbCredits = 0;
+        let ledgerEbDebits = 0;
+        for (const entry of userEbLedger) {
+          const amt = Math.abs(Number(entry.amount || 0));
+          if (String(entry.direction || '').toLowerCase() === 'credit') ledgerEbCredits += amt;
+          else ledgerEbDebits += amt;
+        }
+        const ledgerEb = Math.max(0, ledgerEbCredits - ledgerEbDebits);
+
+        // 3. BONUS / REFERRAL WALLET (exclude pending/unearned signup placeholders)
+        const storedBonus = Number(u.referral_balance ?? u.referral_earnings ?? 0) || 0;
+        let bonusEarned = 0;
+        let bonusTransferred = 0;
+        for (const t of userTxs) {
+          const ty = String(t.type || '').toLowerCase();
+          const svc = String(t.service || '').toLowerCase();
+          const st = String(t.status || '').toLowerCase();
+          if (['failed', 'rolled_back', 'rejected', 'void', 'pending', 'cancelled', 'canceled'].includes(st)) continue;
+          if (ty === 'referral_bonus') {
+            if (svc.includes('transfer')) bonusTransferred += Math.abs(Number(t.amount || 0));
+            else bonusEarned += Math.abs(Number(t.amount || 0));
+          }
+        }
+        const ledgerBonus = Math.max(0, bonusEarned - bonusTransferred);
+
+        // 4. COMMISSION (if user has staff commissions)
+        const userComms = staffComms.filter((c) => String(c.user_id || c.staff_id || '') === uid);
+        const ledgerComm = userComms.reduce((s, c) => s + (Number(c.amount || 0) || 0), 0);
+
+        const vtuDiff = Math.round(storedVtu - ledgerVtu);
+        const ebDiff = userEbLedger.length > 0 ? Math.round(storedEb - ledgerEb) : 0;
+        const bonusDiff = Math.round(storedBonus - ledgerBonus);
+
+        const summary = {
+          userId: uid,
+          name,
+          email,
+          txCount: userTxs.length,
+          vtu: { stored: storedVtu, ledger: ledgerVtu, diff: vtuDiff, easyBuyTxSum: ebTxSum, legacyVtuEbSum },
+          easybuy: { stored: storedEb, ledger: ledgerEb, diff: ebDiff, ledgerEntryCount: userEbLedger.length },
+          bonus: { stored: storedBonus, ledger: ledgerBonus, diff: bonusDiff },
+          commission: { ledger: ledgerComm, count: userComms.length },
+          missingAuditFieldsCount: userTxs.filter(
+            (t) =>
+              t.direction === undefined ||
+              t.direction === null ||
+              t.direction === '' ||
+              t.wallet === undefined ||
+              t.wallet === null ||
+              t.wallet === ''
+          ).length,
+        };
+        report.allUsersSummary.push(summary);
+
+        if (Math.abs(vtuDiff) >= 1) {
+          report.differences.push({
+            userId: uid,
+            name,
+            email,
+            wallet: 'VTU',
+            stored: storedVtu,
+            ledger: ledgerVtu,
+            diff: vtuDiff,
+            note:
+              legacyVtuEbSum > 0
+                ? `Includes ₦${legacyVtuEbSum.toLocaleString('en-NG')} in legacy VTU-paid EasyBuy transactions previously reclassified from 'sale' -> 'EASYBUY_PAYMENT'`
+                : undefined,
+          });
+        }
+        if (Math.abs(ebDiff) >= 1) {
+          report.differences.push({
+            userId: uid,
+            name,
+            email,
+            wallet: 'EasyBuy',
+            stored: storedEb,
+            ledger: ledgerEb,
+            diff: ebDiff,
+            note: 'EasyBuy stored balance differs from Monnify EasyBuy ledger entries',
+          });
+        }
+        if (Math.abs(bonusDiff) >= 1) {
+          report.differences.push({ userId: uid, name, email, wallet: 'Bonus', stored: storedBonus, ledger: ledgerBonus, diff: bonusDiff });
+        }
+
+        if (uid === 'xro4xe3zt3kvlnl' || /abas/i.test(name)) {
+          report.abasFullTrace = {
+            userId: uid,
+            name,
+            email,
+            storedVtu,
+            ledgerVtu,
+            legacyVtuEbSum,
+            storedEb,
+            ledgerEb,
+            transactions: userTxs.map((t) => ({
+              id: t.id,
+              created: t.created_at || t.created,
+              reference: t.reference,
+              type: t.type,
+              direction: t.direction || null,
+              wallet: t.wallet || t.metadata?.wallet || null,
+              service: t.service,
+              title: t.title || null,
+              amount: Number(t.amount || 0),
+              status: t.status,
+              balance_before: t.balance_before ?? t.metadata?.previous_balance ?? t.metadata?.wallet_balance_before ?? null,
+              balance_after: t.balance_after ?? t.metadata?.new_balance ?? t.metadata?.wallet_balance_after ?? null,
+            })),
+          };
+        }
+      }
+    } catch (e: any) {
+      report.errors.push(`audit_error: ${e?.message || e}`);
+    }
+
+    lastReconciliationReport = report;
+    return report;
+  }
+
+  let lastReconciliationReport: any = null;
+  let dailyReconciliationTimerStarted = false;
+
+  // Read-only Admin Reconciliation endpoint (supports ?cached=1 for instant load)
+  app.get('/api/admin/reconciliation', async (req: Request, res: Response) => {
+    try {
+      const isAdmin = await verifyCallerIsPocketBaseAdmin(req);
+      const staffCaller = isAdmin ? null : await resolveStaffCaller(req);
+      if (!isAdmin && (!staffCaller || !['super_admin', 'finance_officer', 'accountant'].includes(staffCaller.role))) {
+        res.status(401).json({ success: false, message: 'Admin authentication required.' });
+        return;
+      }
+      const useCached = String(req.query.cached || '') === '1';
+      if (useCached && lastReconciliationReport) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ success: true, cached: true, ...lastReconciliationReport });
+        return;
+      }
+      const suToken = await resolveServerPbSuperuserToken(req, isAdmin);
+      const report = await runFullBalanceReconciliationAudit(suToken);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ success: true, cached: false, ...report });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Reconciliation audit failed.' });
+    }
+  });
+
   runServerBootChecks = () => {
-    // Auto-ensure PocketBase easybuy_products collection on boot if server admin credentials exist
+    // Auto-ensure PocketBase collections/fields and keep EasyBuy penalties disabled on boot
     resolveServerPbSuperuserToken({ headers: {} } as Request, false)
-      .then((su) => {
-        if (su) return ensurePbEasyBuyProductsCollectionOnServer(su);
+      .then(async (su) => {
+        if (!su) return null;
+        await ensurePbEasyBuyProductsCollectionOnServer(su).catch(() => {});
+        await ensureUsersStarFieldsInPb(su).catch(() => {});
+        await ensureTransactionsClassificationFieldsInPb(su).catch(() => {});
+        await clearLegacyEasyBuyPenaltiesOnBoot(su).catch(() => {});
+        await runFullBalanceReconciliationAudit(su).catch(() => {});
         return null;
       })
       .catch(() => {});
+
+    // Daily read-only reconciliation check (never auto-edits any balance)
+    if (!dailyReconciliationTimerStarted) {
+      dailyReconciliationTimerStarted = true;
+      setInterval(() => {
+        resolveServerPbSuperuserToken({ headers: {} } as Request, false)
+          .then(async (su) => {
+            if (!su) return;
+            await runFullBalanceReconciliationAudit(su).catch(() => {});
+          })
+          .catch(() => {});
+      }, 24 * 60 * 60 * 1000);
+    }
   };
 
   return app;

@@ -360,8 +360,11 @@ export const EasyBuySettingsPanel: React.FC<EasyBuySettingsPanelProps> = ({
             </h3>
             <p className="text-xs text-slate-400">
               {settings.autoDeductEnabled
-                ? 'System automatically checks due EasyBuy accounts daily and deducts weekly payments from EasyBuy Balance (Wallet 2 ONLY). If insufficient, marks OVERDUE (+₦1,000/week penalty) and notifies user.'
+                ? 'System automatically checks due EasyBuy accounts daily and deducts only the normal weekly payment from EasyBuy Balance (Wallet 2 ONLY). If insufficient, marks OVERDUE and notifies user — no overdue penalty is ever charged.'
                 : 'Auto-Deduct is OFF. System will NOT deduct automatically; users pay manually via Monnify Bank Transfer / EasyBuy Balance.'}
+            </p>
+            <p className="text-[11px] font-bold text-emerald-300/90">
+              Overdue Penalties: Permanently Disabled (₦0 — customers only pay the original agreed price)
             </p>
           </div>
 

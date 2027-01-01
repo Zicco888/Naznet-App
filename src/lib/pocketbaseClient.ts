@@ -1207,6 +1207,12 @@ export function calculateBalanceFromTransactions(
       continue;
     }
 
+    const txWallet = String((t as any)?.wallet || t.metadata?.wallet || '').trim().toLowerCase();
+    const metaSource = String(t.metadata?.source || '').trim().toLowerCase();
+    if (txWallet === 'easybuy' || txWallet === 'bonus' || txWallet === 'commission') {
+      continue;
+    }
+
     if (
       statusLower === 'failed' ||
       statusLower === 'rolled_back' ||
@@ -1216,14 +1222,28 @@ export function calculateBalanceFromTransactions(
       continue;
     }
 
+    const explicitDir = String(t.direction || '').trim().toUpperCase();
+    const metaSwapDir = String(t.metadata?.swap_direction || t.metadata?.direction || '').trim().toLowerCase();
+
     if (
       txType === 'deposit' ||
       txType === 'wallet_funding' ||
       txType === 'shop_withdraw_credit' ||
       txType === 'credit' ||
-      txType === 'transfer_in'
+      txType === 'transfer_in' ||
+      txType === 'wallet_swap_in'
     ) {
       totalCredits += Math.abs(amt);
+      continue;
+    }
+
+    if (txType === 'wallet_swap') {
+      const isCreditSwap =
+        explicitDir === 'CREDIT' ||
+        metaSwapDir === 'easybuy_to_vtu' ||
+        (explicitDir === '' && /easybuy\s*(?:→|->|to)\s*vtu/.test(`${service} ${details}`));
+      if (isCreditSwap) totalCredits += Math.abs(amt);
+      else totalDebits += Math.abs(amt);
       continue;
     }
 
@@ -1240,12 +1260,38 @@ export function calculateBalanceFromTransactions(
 
     if (txType === 'naznet p2p' || txType === 'p2p_transfer') {
       const isCredit =
-        amt > 0 &&
-        (service.includes('received') ||
-          service.includes('credit') ||
-          details.startsWith('received'));
+        explicitDir === 'CREDIT' ||
+        (amt > 0 &&
+          (service.includes('received') ||
+            service.includes('credit') ||
+            details.startsWith('received')));
       if (isCredit) totalCredits += Math.abs(amt);
       else totalDebits += Math.abs(amt);
+      continue;
+    }
+
+    if (txType === 'adjustment') {
+      const isCreditAdj = explicitDir === 'CREDIT' || (explicitDir === '' && amt > 0);
+      if (isCreditAdj) totalCredits += Math.abs(amt);
+      else totalDebits += Math.abs(amt);
+      continue;
+    }
+
+    if (txType === 'easybuy_payment') {
+      const paidFromEasyBuyWallet =
+        txWallet === 'easybuy' ||
+        [
+          'scheduled_check',
+          'monnify_webhook',
+          'swap_in',
+          'admin_credit',
+          'easybuy_wallet',
+          'easybuy_auto_deduct',
+          'manual_easybuy',
+        ].includes(metaSource);
+      if (!paidFromEasyBuyWallet) {
+        totalDebits += Math.abs(amt);
+      }
       continue;
     }
 
@@ -1256,12 +1302,15 @@ export function calculateBalanceFromTransactions(
       txType === 'cable' ||
       txType === 'electricity' ||
       txType === 'exam' ||
+      txType === 'exam_pin' ||
       txType === 'water' ||
       txType === 'purchase' ||
       txType === 'transfer' ||
       txType === 'transfer_out' ||
+      txType === 'wallet_swap_out' ||
       txType === 'bank transfer' ||
       txType === 'bank_transfer' ||
+      txType === 'withdrawal' ||
       txType === 'shop_order' ||
       txType === 'escrow held' ||
       txType === 'escrow_held' ||

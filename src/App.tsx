@@ -9,6 +9,8 @@ import { ElectricityScreen } from './components/screens/ElectricityScreen';
 import { WaterBillScreen } from './components/screens/WaterBillScreen';
 import { ExamPinScreen } from './components/screens/ExamPinScreen';
 import { FundWalletScreen } from './components/screens/FundWalletScreen';
+import { TransferScreen } from './components/screens/TransferScreen';
+import { SwapWalletScreen } from './components/screens/SwapWalletScreen';
 import { TransactionsScreen } from './components/screens/TransactionsScreen';
 import { ReferralScreen } from './components/screens/ReferralScreen';
 import { ProfileScreen } from './components/screens/ProfileScreen';
@@ -573,6 +575,8 @@ const MainLayout: React.FC = () => {
       '/water-bill': 'water_bill',
       '/exam-pin': 'exam_pin',
       '/fund-wallet': 'fund_wallet',
+      '/transfer': 'transfer',
+      '/swap-wallet': 'swap_wallet',
     };
     if (directProtectedMap[path]) {
       const targetScreen = directProtectedMap[path];
@@ -1026,6 +1030,10 @@ const MainLayout: React.FC = () => {
         return <ExamPinScreen />;
       case 'fund_wallet':
         return <FundWalletScreen />;
+      case 'transfer':
+        return <TransferScreen />;
+      case 'swap_wallet':
+        return <SwapWalletScreen />;
       case 'transactions':
         return <TransactionsScreen />;
       case 'referral':

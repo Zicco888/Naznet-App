@@ -29,22 +29,35 @@ export function isVtuTransaction(tx: Partial<Transaction> | null | undefined): b
 
   const ref = String(tx.reference || '').trim().toUpperCase();
   if (ref.startsWith('NZ-VTU-')) return true;
+  if (
+    ref.startsWith('NZ-TRF-') ||
+    ref.startsWith('NZ-SWP-') ||
+    ref.startsWith('TRF-') ||
+    ref.startsWith('EB-')
+  ) {
+    return false;
+  }
 
   const txType = String(tx.type || '').trim().toLowerCase();
   const txCat = String(tx.category || '').trim().toLowerCase();
   const svc = String(tx.service || tx.title || '').trim().toLowerCase();
   const details = String(tx.details || '').trim().toLowerCase();
 
-  // Never misclassify escrow refunds or deposits as VTU
+  // Never misclassify escrow refunds, deposits, transfers, swaps, or EasyBuy as VTU
   if (
     txType.includes('refund') ||
+    txType.includes('transfer') ||
+    txType.includes('swap') ||
+    txType.includes('easybuy') ||
     txType === 'deposit' ||
     txType === 'wallet_funding' ||
     txType === 'referral_bonus' ||
     txType === 'withdrawal' ||
-    txType === 'bank_transfer' ||
-    txType === 'bank transfer' ||
-    txType === 'naznet p2p'
+    txType === 'naznet p2p' ||
+    txCat === 'transfer' ||
+    txCat === 'swap' ||
+    txCat === 'wallet_swap' ||
+    txCat === 'easybuy'
   ) {
     return false;
   }
@@ -111,11 +124,24 @@ export function isMarketTransaction(tx: Partial<Transaction> | null | undefined)
   const txType = String(tx.type || '').trim().toLowerCase();
   const txCat = String(tx.category || '').trim().toLowerCase();
   const ref = String(tx.reference || '').trim().toUpperCase();
+  if (
+    ref.startsWith('NZ-TRF-') ||
+    ref.startsWith('NZ-SWP-') ||
+    ref.startsWith('TRF-') ||
+    ref.startsWith('EB-') ||
+    txType.includes('transfer') ||
+    txType.includes('swap') ||
+    txType.includes('easybuy') ||
+    txCat === 'transfer' ||
+    txCat === 'swap' ||
+    txCat === 'wallet_swap' ||
+    txCat === 'easybuy'
+  ) {
+    return false;
+  }
   return (
     txType === 'shop_order' ||
     txType === 'market' ||
-    txType === 'eazybuy' ||
-    txType === 'easybuy' ||
     txCat === 'market' ||
     txCat === 'shop_orders' ||
     Boolean(tx.orderId) ||
@@ -659,7 +685,7 @@ export const VTReceipt: React.FC<VTReceiptProps> = ({
     { label: 'Network', value: data.network },
     { label: recipientLabel, value: data.recipient, mono: true },
     { label: 'Plan', value: data.shortPlan },
-    { label: 'Amount Paid', value: `₦${data.amount.toLocaleString('en-NG')}`, mono: true },
+    { label: 'Amount Paid', value: `-₦${data.amount.toLocaleString('en-NG')}`, mono: true, highlight: 'red' },
     { label: 'Payment Method', value: data.paymentMethod },
   ];
 
@@ -750,8 +776,8 @@ export const VTReceipt: React.FC<VTReceiptProps> = ({
           {/* Center Hero Card */}
           <div className="text-center space-y-1.5 pb-3 border-b border-dashed border-slate-200">
             {getNetworkBadge(data.network, data.kind)}
-            <div className="text-3xl font-black text-slate-900 tabular-nums tracking-tight pt-1">
-              ₦{data.amount.toLocaleString('en-NG')}
+            <div className="text-3xl font-black text-rose-600 tabular-nums tracking-tight pt-1">
+              -₦{data.amount.toLocaleString('en-NG')}
             </div>
             <div className="text-xs font-extrabold text-slate-800 leading-snug">
               {data.planName}

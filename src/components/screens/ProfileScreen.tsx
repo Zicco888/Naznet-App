@@ -84,16 +84,27 @@ export const ProfileScreen: React.FC = () => {
 
   const localSuccessfulTxCount = countSuccessfulStarTransactions(transactions);
   const effectiveStarTxCount =
-    serverStarTxCount !== null
-      ? Math.max(serverStarTxCount, localSuccessfulTxCount)
+    typeof user?.qualifyingTxCount === 'number'
+      ? user.qualifyingTxCount
+      : serverStarTxCount !== null
+      ? serverStarTxCount
       : localSuccessfulTxCount;
-  const starProgress = getStarProgress(effectiveStarTxCount, starLevels);
+  const baseStarProgress = getStarProgress(effectiveStarTxCount, starLevels);
+  const canonicalStars =
+    typeof user?.stars === 'number' && user.stars >= 1
+      ? (Math.max(1, Math.min(5, Math.floor(user.stars))) as 1 | 2 | 3 | 4 | 5)
+      : baseStarProgress.stars;
+  const starProgress = {
+    ...baseStarProgress,
+    stars: canonicalStars,
+    level: user?.starLevel || baseStarProgress.level,
+  };
 
   React.useEffect(() => {
     const syncKey = String(user?.id || user?.referralCode || '').trim();
     if (!syncKey || syncKey === 'guest') return;
     let active = true;
-    syncUserStars(syncKey, { txCountHint: localSuccessfulTxCount }).then((res) => {
+    syncUserStars(syncKey).then((res) => {
       if (active && res) {
         setServerStarTxCount(res.totalTransactions);
       }
@@ -101,7 +112,7 @@ export const ProfileScreen: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [user?.id, user?.referralCode, localSuccessfulTxCount]);
+  }, [user?.id, user?.referralCode]);
 
   const currentUserObj = getCurrentNaznetUser();
   const phone = currentUserObj.phone || user.phoneNumber || '';

@@ -11,15 +11,18 @@ import {
   Droplet,
   GraduationCap,
   ArrowDownLeft,
+  ArrowUpRight,
   Search,
   CheckCircle2,
   Building2,
-  Send,
+  Landmark,
+  CalendarCheck,
   FileText,
   ShoppingBag,
   Tv,
   Loader2,
   RefreshCw,
+  ArrowLeftRight,
   Ban,
 } from 'lucide-react';
 import { Transaction } from '../../types';
@@ -33,16 +36,19 @@ import { CreateInvoiceModal } from '../modals/CreateInvoiceModal';
 import { VTReceipt, isVtuTransaction, getVtuDisplayKind } from '../VTReceipt';
 import { getThumbnailImageUrl, handleOptimizedImageError } from '../../lib/imageOptimization';
 import { triggerAutoRefundDataTx } from '../../lib/inlomax';
+import { classifyTransactionRecord } from '../../utils/transactionClassification';
 
 type TxFilterTab =
   | 'All'
-  | 'Invoices'
+  | 'Transfer'
+  | 'Swap'
+  | 'EasyBuy'
   | 'Shop Orders'
+  | 'Invoices'
   | 'Data'
   | 'Airtime'
   | 'Bills'
-  | 'Exam'
-  | 'Transfers';
+  | 'Exam';
 
 function isBuyerEscrowRefundTx(tx: Transaction): boolean {
   const txType = String(tx.type || '').toLowerCase();
@@ -68,42 +74,16 @@ function isSellerEscrowRefundTx(tx: Transaction): boolean {
 function isShopOrderTx(tx: Transaction): boolean {
   if (isVtuTransaction(tx)) return false;
   if (isBuyerEscrowRefundTx(tx) || isSellerEscrowRefundTx(tx)) return false;
-  const txType = String(tx.type || '').toLowerCase();
-  const txCat = String(tx.category || '').toLowerCase();
-  const txDetails = String(tx.details || '').toLowerCase();
-  const txTitle = String(tx.title || '').toLowerCase();
-  const txRef = String(tx.reference || '').toUpperCase();
-  const cleanInv = String(tx.invoiceNumber || '').toUpperCase();
-  return (
-    txType === 'shop_order' ||
-    txType === 'market' ||
-    txType === 'eazybuy' ||
-    txType === 'easybuy' ||
-    txCat === 'market' ||
-    txCat === 'shop_orders' ||
-    Boolean(tx.orderId) ||
-    txDetails.startsWith('shop order') ||
-    txTitle.startsWith('order #') ||
-    txTitle.startsWith('shop order') ||
-    /^ORD-/.test(txRef) ||
-    /^INV-ORD-/.test(cleanInv) ||
-    /^INV-ORD-/.test(txRef)
-  );
+  const cls = classifyTransactionRecord(tx);
+  if (cls.isTransfer || cls.isSwap || cls.isEasyBuy || cls.isInvoice) return false;
+  return cls.isShopOrder;
 }
 
 function isInvoiceTx(tx: Transaction): boolean {
-  if (isVtuTransaction(tx) || isShopOrderTx(tx) || isBuyerEscrowRefundTx(tx) || isSellerEscrowRefundTx(tx)) return false;
-  const txType = String(tx.type || '').toLowerCase();
-  const txCat = String(tx.category || '').toLowerCase();
-  const txSvc = String(tx.service || '').toLowerCase();
-  return (
-    txCat === 'invoices' ||
-    txType === 'invoice' ||
-    txType === 'invoice_sale' ||
-    txSvc.includes('invoice') ||
-    Boolean(tx.invoiceNumber) ||
-    /^INV-/i.test(String(tx.reference || ''))
-  );
+  if (isVtuTransaction(tx) || isBuyerEscrowRefundTx(tx) || isSellerEscrowRefundTx(tx)) return false;
+  const cls = classifyTransactionRecord(tx);
+  if (cls.isTransfer || cls.isSwap || cls.isEasyBuy || cls.isShopOrder) return false;
+  return cls.isInvoice;
 }
 
 export const TransactionsScreen: React.FC = () => {
@@ -263,18 +243,19 @@ export const TransactionsScreen: React.FC = () => {
 
   const tabs: TxFilterTab[] = [
     'All',
-    'Invoices',
+    'Transfer',
+    'Swap',
+    'EasyBuy',
     'Shop Orders',
+    'Invoices',
     'Data',
     'Airtime',
     'Bills',
     'Exam',
-    'Transfers',
   ];
 
   const filteredTransactions = transactions.filter((tx) => {
-    const txType = String(tx.type || '').toLowerCase();
-    const txCat = String(tx.category || '').toLowerCase();
+    const cls = classifyTransactionRecord(tx);
     const invoiceMatch =
       isInvoiceTx(tx) ||
       ((isBuyerEscrowRefundTx(tx) || isSellerEscrowRefundTx(tx)) &&
@@ -285,52 +266,16 @@ export const TransactionsScreen: React.FC = () => {
       ((isBuyerEscrowRefundTx(tx) || isSellerEscrowRefundTx(tx)) &&
         (Boolean(tx.orderId) || Boolean(tx.orderNumber)));
 
+    if (activeTab === 'Transfer' && !cls.isTransfer && cls.kind !== 'BANK_TRANSFER') return false;
+    if (activeTab === 'Swap' && !cls.isSwap) return false;
+    if (activeTab === 'EasyBuy' && !cls.isEasyBuy) return false;
     if (activeTab === 'Invoices' && !invoiceMatch) return false;
     if (activeTab === 'Shop Orders' && !shopOrderMatch) return false;
-    if (activeTab === 'Data' && txCat !== 'data' && txType !== 'data' && !txType.includes('data'))
+    if (activeTab === 'Data' && cls.kind !== 'DATA') return false;
+    if (activeTab === 'Airtime' && cls.kind !== 'AIRTIME') return false;
+    if (activeTab === 'Bills' && cls.kind !== 'ELECTRICITY' && cls.kind !== 'WATER' && cls.kind !== 'CABLE')
       return false;
-    if (
-      activeTab === 'Airtime' &&
-      txCat !== 'airtime' &&
-      txType !== 'airtime' &&
-      !txType.includes('airtime')
-    )
-      return false;
-    if (
-      activeTab === 'Bills' &&
-      txCat !== 'electricity' &&
-      txCat !== 'water' &&
-      txType !== 'electricity' &&
-      txType !== 'water' &&
-      !txType.includes('bill') &&
-      !txType.includes('electricity') &&
-      !txType.includes('water')
-    )
-      return false;
-    if (
-      activeTab === 'Exam' &&
-      txCat !== 'exam' &&
-      txType !== 'exam' &&
-      !txType.includes('exam') &&
-      !txType.includes('pin')
-    )
-      return false;
-    if (
-      activeTab === 'Transfers' &&
-      txCat !== 'bank_transfer' &&
-      txCat !== 'transfer' &&
-      txCat !== 'withdrawal' &&
-      txType !== 'bank_transfer' &&
-      txType !== 'bank transfer' &&
-      txType !== 'withdrawal' &&
-      txType !== 'naznet p2p' &&
-      !txType.includes('transfer') &&
-      !txType.includes('withdraw') &&
-      !txType.includes('p2p') &&
-      !txType.includes('received')
-    ) {
-      return false;
-    }
+    if (activeTab === 'Exam' && cls.kind !== 'EXAM') return false;
 
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
@@ -532,7 +477,26 @@ export const TransactionsScreen: React.FC = () => {
     if (isSellerEscrowRefundTx(tx)) {
       return <Ban className="w-5 h-5 text-slate-500" />;
     }
-    if (isInvoiceTx(tx) || isShopOrderTx(tx)) {
+    const cls = classifyTransactionRecord(tx);
+    if (cls.kind === 'TRANSFER_IN') {
+      return <ArrowDownLeft className="w-5 h-5 text-emerald-600" />;
+    }
+    if (cls.kind === 'TRANSFER_OUT') {
+      return <ArrowUpRight className="w-5 h-5 text-rose-600" />;
+    }
+    if (cls.kind === 'WALLET_SWAP') {
+      return <ArrowLeftRight className="w-5 h-5 text-teal-600" />;
+    }
+    if (cls.kind === 'EASYBUY_PAYMENT' || cls.kind === 'EASYBUY_CREDIT') {
+      return <CalendarCheck className="w-5 h-5 text-amber-600" />;
+    }
+    if (cls.kind === 'DEPOSIT' || cls.kind === 'REFUND' || cls.kind === 'REFERRAL_BONUS') {
+      return <Landmark className="w-5 h-5 text-emerald-600" />;
+    }
+    if (cls.kind === 'WITHDRAWAL' || cls.kind === 'BANK_TRANSFER') {
+      return <Building2 className="w-5 h-5 text-blue-600" />;
+    }
+    if (cls.isInvoice || cls.isShopOrder) {
       if (tx.shopLogoUrl) {
         return (
           <img
@@ -545,12 +509,11 @@ export const TransactionsScreen: React.FC = () => {
           />
         );
       }
-      if (isShopOrderTx(tx)) {
+      if (cls.isShopOrder) {
         return <ShoppingBag className="w-5 h-5 text-[#ff6b00]" />;
       }
       return <FileText className="w-5 h-5 text-[#7C3AED]" />;
     }
-
     if (isVtuTransaction(tx)) {
       const kind = getVtuDisplayKind(tx);
       switch (kind) {
@@ -569,90 +532,33 @@ export const TransactionsScreen: React.FC = () => {
           return <Smartphone className="w-5 h-5 text-[#AF2EBF]" />;
       }
     }
-
-    const normalized = String(tx.type || '').toLowerCase();
-    const svc = String(tx.service || '').toLowerCase();
-    if (normalized === 'naznet p2p' && svc.includes('received')) {
-      return <ArrowDownLeft className="w-5 h-5 text-emerald-500" />;
-    }
-    switch (normalized) {
-      case 'market':
-      case 'shop_order':
-        return <ShoppingBag className="w-5 h-5 text-[#ff6b00]" />;
-      case 'data':
-        return <Smartphone className="w-5 h-5 text-[#AF2EBF]" />;
-      case 'airtime':
-        return <PhoneCall className="w-5 h-5 text-emerald-600" />;
-      case 'cable':
-        return <Tv className="w-5 h-5 text-indigo-600" />;
-      case 'electricity':
-        return <Zap className="w-5 h-5 text-amber-500" />;
-      case 'water':
-        return <Droplet className="w-5 h-5 text-cyan-500" />;
-      case 'exam':
-        return <GraduationCap className="w-5 h-5 text-[#AF2EBF]" />;
-      case 'deposit':
-      case 'escrow_refund':
-      case 'shop_withdraw_credit':
-      case 'referral_bonus':
-        return <ArrowDownLeft className="w-5 h-5 text-emerald-600" />;
-      case 'bank_transfer':
-      case 'bank transfer':
-      case 'withdrawal':
-        return <Building2 className="w-5 h-5 text-blue-600" />;
-      case 'transfer':
-      case 'naznet p2p':
-      case 'shop_withdraw':
-        return <Send className="w-5 h-5 text-[#AF2EBF]" />;
-      default:
-        return <CheckCircle2 className="w-5 h-5 text-[#AF2EBF]" />;
-    }
+    return <CheckCircle2 className="w-5 h-5 text-[#AF2EBF]" />;
   };
 
   const getTxBg = (tx: Transaction) => {
-    if (isBuyerEscrowRefundTx(tx)) {
-      return 'bg-emerald-100';
+    if (isBuyerEscrowRefundTx(tx)) return 'bg-emerald-100';
+    if (isSellerEscrowRefundTx(tx)) return 'bg-slate-100';
+    const cls = classifyTransactionRecord(tx);
+    if (cls.kind === 'TRANSFER_IN' || cls.kind === 'DEPOSIT' || cls.kind === 'REFUND' || cls.kind === 'REFERRAL_BONUS') {
+      return 'bg-emerald-100/80';
     }
-    if (isSellerEscrowRefundTx(tx)) {
-      return 'bg-slate-100';
-    }
-    if (isInvoiceTx(tx)) {
-      return tx.shopLogoUrl ? 'bg-transparent' : 'bg-purple-100';
-    }
-    if (isShopOrderTx(tx)) {
-      return tx.shopLogoUrl ? 'bg-transparent' : 'bg-orange-100/80';
-    }
-    const normalized = String(tx.type || '').toLowerCase();
-    const svc = String(tx.service || '').toLowerCase();
-    if (normalized === 'naznet p2p' && svc.includes('received')) {
-      return 'bg-emerald-100/70';
-    }
-    switch (normalized) {
-      case 'market':
-      case 'shop_order':
-        return 'bg-orange-100/80';
-      case 'data':
-        return 'bg-purple-100/70';
-      case 'airtime':
+    if (cls.kind === 'TRANSFER_OUT') return 'bg-rose-100/80';
+    if (cls.kind === 'WALLET_SWAP') return 'bg-teal-100/80';
+    if (cls.kind === 'EASYBUY_PAYMENT' || cls.kind === 'EASYBUY_CREDIT') return 'bg-amber-100/80';
+    if (cls.kind === 'WITHDRAWAL' || cls.kind === 'BANK_TRANSFER') return 'bg-blue-100/70';
+    if (cls.isInvoice) return tx.shopLogoUrl ? 'bg-transparent' : 'bg-purple-100';
+    if (cls.isShopOrder) return tx.shopLogoUrl ? 'bg-transparent' : 'bg-orange-100/80';
+    switch (cls.kind) {
+      case 'AIRTIME':
         return 'bg-emerald-100/70';
-      case 'electricity':
+      case 'ELECTRICITY':
         return 'bg-amber-100/70';
-      case 'water':
+      case 'WATER':
         return 'bg-cyan-100/70';
-      case 'exam':
-        return 'bg-purple-100/70';
-      case 'deposit':
-      case 'escrow_refund':
-      case 'shop_withdraw_credit':
-      case 'referral_bonus':
-        return 'bg-emerald-100';
-      case 'bank_transfer':
-      case 'bank transfer':
-      case 'withdrawal':
-        return 'bg-blue-100/70';
-      case 'transfer':
-      case 'naznet p2p':
-      case 'shop_withdraw':
+      case 'CABLE':
+        return 'bg-indigo-100/70';
+      case 'DATA':
+      case 'EXAM':
         return 'bg-purple-100/70';
       default:
         return 'bg-slate-100';
@@ -762,30 +668,18 @@ export const TransactionsScreen: React.FC = () => {
           filteredTransactions.map((tx) => {
             const isBuyerRefund = isBuyerEscrowRefundTx(tx);
             const isSellerRefund = isSellerEscrowRefundTx(tx);
-            const shopTradeFlag = isInvoiceTx(tx) || isShopOrderTx(tx);
+            const cls = classifyTransactionRecord(tx);
             const isCreditFlag = isBuyerRefund
               ? true
               : isSellerRefund
               ? false
-              : typeof tx.isCredit === 'boolean'
-              ? tx.isCredit
-              : [
-                  'deposit',
-                  'escrow_refund',
-                  'shop_withdraw_credit',
-                  'shop_escrow_released',
-                  'referral_bonus',
-                  'invoice_sale',
-                ].includes(String(tx.type || '').toLowerCase());
-            const showSignedColor = shopTradeFlag || isBuyerRefund || isCreditFlag;
-            const amountPrefix = isSellerRefund ? '' : showSignedColor ? (isCreditFlag ? '+' : '-') : '';
+              : cls.isCredit;
+            const amountPrefix = isSellerRefund ? '' : isCreditFlag ? '+' : '-';
             const amountColorClass = isSellerRefund
               ? 'text-slate-500'
-              : showSignedColor
-              ? isCreditFlag
-                ? 'text-emerald-600'
-                : 'text-rose-600'
-              : 'text-slate-900';
+              : isCreditFlag
+              ? 'text-emerald-600'
+              : 'text-rose-600';
             const displayAmount = isSellerRefund ? 0 : Math.abs(Number(tx.amount || 0));
 
             return (
@@ -806,30 +700,26 @@ export const TransactionsScreen: React.FC = () => {
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <h4 className="text-xs font-bold text-slate-900 leading-tight truncate">
                         {isSellerRefund
-                          ? 'Order Cancelled - Escrow Released - No funds received'
-                          : isVtuTransaction(tx)
-                          ? String(tx.service || tx.title || '').replace(/\s*-\s*Shop Order$/i, '').trim()
-                          : tx.title}
+                          ? 'Order Cancelled - No funds received'
+                          : cls.title}
                       </h4>
-                      {(tx.type || isVtuTransaction(tx)) && (() => {
-                        const badgeLabel = isVtuTransaction(tx)
-                          ? getVtuDisplayKind(tx)
-                          : tx.type === 'electricity'
-                          ? 'NEPA'
-                          : tx.type;
-                        const isVtu = isVtuTransaction(tx);
-                        return (
-                          <span
-                            className={`px-1.5 py-0.2 rounded text-[9px] font-bold uppercase shrink-0 ${
-                              isVtu
-                                ? 'bg-purple-100 text-[#7C3AED]'
-                                : 'bg-slate-100 text-slate-600'
-                            }`}
-                          >
-                            {badgeLabel}
-                          </span>
-                        );
-                      })()}
+                      <span
+                        className={`px-1.5 py-0.2 rounded text-[9px] font-bold shrink-0 ${
+                          cls.isVtu
+                            ? 'bg-purple-100 text-[#7C3AED]'
+                            : cls.isSwap
+                            ? 'bg-teal-100 text-teal-700'
+                            : cls.isTransfer
+                            ? cls.isCredit
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : 'bg-rose-100 text-rose-700'
+                            : cls.isEasyBuy
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {cls.label}
+                      </span>
                     </div>
                     {(() => {
                       const rowFail = parseFailedTxDetails(tx);
@@ -850,13 +740,13 @@ export const TransactionsScreen: React.FC = () => {
                       }
                       return (
                         <p className="text-[10px] text-slate-500 font-medium mt-0.5 truncate">
-                          {tx.details}
+                          {cls.subtitle}
                         </p>
                       );
                     })()}
                     <p className="text-[9px] text-slate-400 truncate">
                       {tx.date}
-                      {tx.reference ? ` • ID: ${tx.reference}` : ''}
+                      {tx.reference ? ` • ${tx.reference}` : ''}
                     </p>
                   </div>
                 </div>
@@ -972,19 +862,185 @@ export const TransactionsScreen: React.FC = () => {
         />
       )}
 
-      {/* Standard Transaction Receipt Modal (non-VTU, non-Market: Deposits / Transfers / Withdrawals) */}
+      {/* Standard Transaction Receipt Modal (Transfers / Wallet Swap / EasyBuy / Deposits / Withdrawals) */}
       {selectedTx && !isVtuTransaction(selectedTx) && (() => {
         const failInfo = parseFailedTxDetails(selectedTx);
+        const selCls = classifyTransactionRecord(selectedTx);
+        const sign = selCls.isCredit ? '+' : '-';
+        const amountColor = selCls.isCredit ? 'text-emerald-600' : 'text-rose-600';
+        const formattedAmt = Math.abs(Number(selectedTx.amount || 0)).toLocaleString('en-NG', {
+          minimumFractionDigits: 2,
+        });
+
+        // Dedicated Transfer Receipt (NO shop/order fields!)
+        if (selCls.isTransfer) {
+          const senderDisplay =
+            selCls.senderName ||
+            selectedTx.metadata?.sender_name ||
+            (selCls.kind === 'TRANSFER_OUT' ? user?.fullName || 'You' : 'Naznet User');
+          const receiverDisplay =
+            selCls.receiverName ||
+            selectedTx.metadata?.receiver_name ||
+            (selCls.kind === 'TRANSFER_IN' ? user?.fullName || 'You' : 'Naznet User');
+          return (
+            <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl p-5 w-full max-w-sm shadow-2xl space-y-4">
+                <div className="text-center pb-3 border-b border-slate-100">
+                  <div
+                    className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center mb-2 ${
+                      selCls.isCredit ? 'bg-emerald-100 text-emerald-600' : 'bg-rose-100 text-rose-600'
+                    }`}
+                  >
+                    {selCls.isCredit ? (
+                      <ArrowDownLeft className="w-6 h-6" />
+                    ) : (
+                      <ArrowUpRight className="w-6 h-6" />
+                    )}
+                  </div>
+                  <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                    Transfer Receipt
+                  </span>
+                  <h3 className="text-base font-black text-slate-900 mt-1">{selCls.title}</h3>
+                  <p className={`text-2xl font-black mt-1 tabular-nums ${amountColor}`}>
+                    {sign}₦{formattedAmt}
+                  </p>
+                  <div className="flex items-center justify-center gap-1.5 mt-1.5">
+                    <span
+                      className={`inline-block text-[10px] font-bold px-2.5 py-0.5 rounded-full ${getStatusBadgeClass(
+                        selectedTx.status
+                      )}`}
+                    >
+                      {selectedTx.status}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 text-xs">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Sender</span>
+                    <span className="font-bold text-slate-900 text-right">{senderDisplay}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Receiver</span>
+                    <span className="font-bold text-slate-900 text-right">{receiverDisplay}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Amount</span>
+                    <span className={`font-black tabular-nums ${amountColor}`}>
+                      {sign}₦{formattedAmt}
+                    </span>
+                  </div>
+                  {selCls.note && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Note</span>
+                      <span className="font-medium text-slate-800 text-right">{selCls.note}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Reference</span>
+                    <span className="font-mono text-slate-700 text-right">{selectedTx.reference}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Date & Time</span>
+                    <span className="font-medium text-slate-700 text-right">{selectedTx.date}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Status</span>
+                    <span className="font-bold text-slate-900 text-right">{selectedTx.status}</span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedTx(null)}
+                  className="w-full py-2.5 bg-[#AF2EBF] text-white rounded-xl text-xs font-bold hover:opacity-90 shadow-md shadow-purple-600/30 transition cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          );
+        }
+
+        // Dedicated Dual-Side Wallet Swap Receipt
+        if (selCls.isSwap) {
+          const isVtuToEb = selCls.swapDirection === 'vtu_to_easybuy';
+          const shortAmt = Math.abs(Number(selectedTx.amount || 0)).toLocaleString('en-NG');
+          return (
+            <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl p-5 w-full max-w-sm shadow-2xl space-y-4">
+                <div className="text-center pb-3 border-b border-slate-100">
+                  <div className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center mb-2 bg-teal-100 text-teal-600">
+                    <ArrowLeftRight className="w-6 h-6" />
+                  </div>
+                  <span className="text-[10px] font-bold text-teal-600 uppercase tracking-wider">
+                    Wallet Swap Receipt
+                  </span>
+                  <h3 className="text-base font-black text-slate-900 mt-1">{selCls.title}</h3>
+                  <div className="mt-2 flex items-center justify-center gap-2 text-sm font-black tabular-nums">
+                    <span className="text-rose-600 bg-rose-50 px-2.5 py-1 rounded-xl border border-rose-100">
+                      -₦{shortAmt} {isVtuToEb ? 'VTU' : 'EasyBuy'}
+                    </span>
+                    <span className="text-slate-400">→</span>
+                    <span className="text-emerald-600 bg-emerald-50 px-2.5 py-1 rounded-xl border border-emerald-100">
+                      +₦{shortAmt} {isVtuToEb ? 'EasyBuy' : 'VTU'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 text-xs">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">From Wallet</span>
+                    <span className="font-bold text-rose-600">
+                      {selCls.fromWallet} (-₦{shortAmt})
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">To Wallet</span>
+                    <span className="font-bold text-emerald-600">
+                      {selCls.toWallet} (+₦{shortAmt})
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Fee</span>
+                    <span className="font-bold text-slate-900">₦0.00 (1:1 Swap)</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Reference</span>
+                    <span className="font-mono text-slate-700">{selectedTx.reference}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Date & Time</span>
+                    <span className="font-medium text-slate-700 text-right">{selectedTx.date}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Status</span>
+                    <span className="font-bold text-emerald-700">{selectedTx.status}</span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedTx(null)}
+                  className="w-full py-2.5 bg-[#AF2EBF] text-white rounded-xl text-xs font-bold hover:opacity-90 shadow-md shadow-purple-600/30 transition cursor-pointer"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          );
+        }
+
         return (
           <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
             <div className="bg-white rounded-3xl p-5 w-full max-w-sm shadow-2xl space-y-4">
               <div className="text-center pb-2 border-b border-slate-100">
                 <span className="text-[10px] font-bold text-[#AF2EBF] uppercase tracking-wider">
-                  {failInfo.isFailed ? 'Failed Transaction Details' : 'Transaction Receipt'}
+                  {failInfo.isFailed ? 'Failed Transaction Details' : `${selCls.label} Receipt`}
                 </span>
-                <h3 className="text-base font-black text-slate-900 mt-1">{selectedTx.service}</h3>
-                <p className="text-xl font-black text-[#AF2EBF] mt-1">
-                  ₦{selectedTx.amount.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                <h3 className="text-base font-black text-slate-900 mt-1">{selCls.title}</h3>
+                <p className={`text-xl font-black mt-1 tabular-nums ${amountColor}`}>
+                  {sign}₦{formattedAmt}
                 </p>
                 <div className="flex items-center justify-center gap-1.5 mt-1">
                   <span
@@ -1004,11 +1060,8 @@ export const TransactionsScreen: React.FC = () => {
 
               <div className="space-y-2 text-xs">
                 <div className="flex justify-between gap-2">
-                  <span className="text-slate-500">Plan / Service</span>
-                  <span className="font-bold text-slate-900 text-right">
-                    {selectedTx.service}
-                    {failInfo.planType ? ` (${failInfo.planType})` : ''}
-                  </span>
+                  <span className="text-slate-500">Type</span>
+                  <span className="font-bold text-slate-900 text-right">{selCls.label}</span>
                 </div>
                 {failInfo.phone && (
                   <div className="flex justify-between gap-2">
@@ -1018,8 +1071,8 @@ export const TransactionsScreen: React.FC = () => {
                 )}
                 <div className="flex justify-between gap-2">
                   <span className="text-slate-500">Amount</span>
-                  <span className="font-bold text-slate-900 tabular-nums">
-                    ₦{selectedTx.amount.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+                  <span className={`font-bold tabular-nums ${amountColor}`}>
+                    {sign}₦{formattedAmt}
                   </span>
                 </div>
                 {failInfo.isFailed && (
@@ -1066,7 +1119,7 @@ export const TransactionsScreen: React.FC = () => {
                 {!failInfo.isFailed && (
                   <div className="flex justify-between gap-2">
                     <span className="text-slate-500">Details</span>
-                    <span className="font-bold text-slate-900 text-right">{selectedTx.details}</span>
+                    <span className="font-bold text-slate-900 text-right">{selCls.subtitle || selectedTx.details}</span>
                   </div>
                 )}
                 <div className="flex justify-between gap-2">

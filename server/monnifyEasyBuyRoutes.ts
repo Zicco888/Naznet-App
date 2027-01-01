@@ -16,7 +16,15 @@ export interface MonnifyAccountInfo {
 export interface MonnifyEasyBuyLedgerEntry {
   id: string;
   userId: string;
-  type: 'monnify_deposit' | 'down_payment' | 'installment_payment' | 'easybuy_refund';
+  type:
+    | 'monnify_deposit'
+    | 'down_payment'
+    | 'installment_payment'
+    | 'easybuy_refund'
+    | 'admin_credit'
+    | 'swap_in'
+    | 'swap_out'
+    | 'swap_reversal';
   direction: 'credit' | 'debit';
   amount: number;
   balanceAfter: number;
@@ -50,6 +58,8 @@ export interface ServerUserSaleCredit {
   goodsCreditAvailable: number;
   pendingReservedTotal?: number;
   stars: number;
+  starLevel?: string;
+  balanceVersion?: number;
   eligible: boolean;
   activeOrdersCount: number;
   pendingAppsCount: number;
@@ -206,10 +216,10 @@ async function syncUserEasyBuyFieldsToPb(
   userId: string,
   fields: Record<string, any>,
   suToken: string | null
-): Promise<void> {
-  if (!suToken || !userId) return;
+): Promise<boolean> {
+  if (!suToken || !userId) return false;
   try {
-    await fetch(
+    const res = await fetch(
       `${pbUpstream}/api/collections/users/records/${encodeURIComponent(userId)}`,
       {
         method: 'PATCH',
@@ -219,10 +229,12 @@ async function syncUserEasyBuyFieldsToPb(
           Authorization: `Bearer ${suToken}`,
         },
         body: JSON.stringify(fields),
+        cache: 'no-store',
       }
     );
+    return res.ok;
   } catch {
-    // non-fatal when optional columns aren't migrated yet
+    return false;
   }
 }
 
@@ -237,7 +249,10 @@ async function fetchUserRecordFromPb(
   try {
     const res = await fetch(
       `${pbUpstream}/api/collections/users/records/${encodeURIComponent(userId)}`,
-      { headers: { Accept: 'application/json', Authorization: `Bearer ${authTok}` } }
+      {
+        headers: { Accept: 'application/json', Authorization: `Bearer ${authTok}` },
+        cache: 'no-store',
+      }
     );
     if (!res.ok) return null;
     return await res.json();
@@ -246,8 +261,31 @@ async function fetchUserRecordFromPb(
   }
 }
 
+export async function getMonnifyEasyBuyLedgerSnapshotForAudit(
+  pbUpstream: string,
+  suToken: string | null
+): Promise<{
+  wallets: Record<string, { balance: number; updatedAt: string }>;
+  ledger: MonnifyEasyBuyLedgerEntry[];
+}> {
+  await loadMonnifyStoreFromPb(pbUpstream, suToken);
+  const walletsCopy: Record<string, { balance: number; updatedAt: string }> = {};
+  for (const [uid, rec] of Object.entries(monnifyStore.wallets || {})) {
+    walletsCopy[uid] = {
+      balance: Math.max(0, Math.round(Number(rec?.balance || 0))),
+      updatedAt: String(rec?.updatedAt || ''),
+    };
+  }
+  return {
+    wallets: walletsCopy,
+    ledger: Array.isArray(monnifyStore.ledger) ? [...monnifyStore.ledger] : [],
+  };
+}
+
 /**
  * Authoritative EasyBuy Wallet Balance reader (Wallet 2 ONLY).
+ * Single Source of Truth: PocketBase `users.easybuy_balance`.
+ * NEVER returns a stale cached `monnifyStore` balance when `users.easybuy_balance` exists.
  * NEVER reads `users.wallet_balance` (Naznet VTU Wallet) or Paystack deposits.
  */
 export async function getServerUserEasyBuyBalance(
@@ -259,49 +297,77 @@ export async function getServerUserEasyBuyBalance(
   balance: number;
   monnifyAccount: MonnifyAccountInfo | null;
   recentLedger: MonnifyEasyBuyLedgerEntry[];
+  updatedAt: string;
+  balanceVersion: number;
 }> {
   await loadMonnifyStoreFromPb(pbUpstream, suToken);
-  let wallet = monnifyStore.wallets[userId];
   const userRow = await fetchUserRecordFromPb(pbUpstream, userId, suToken, userToken);
+  let wallet = monnifyStore.wallets[userId];
 
-  if (!wallet && userRow) {
-    const dbBal = Number(userRow.easybuy_balance);
-    const accNum = String(userRow.monnify_account_number || '').trim();
-    if (Number.isFinite(dbBal) || accNum) {
-      wallet = {
+  const hasAuthoritativeDbBal =
+    userRow &&
+    userRow.easybuy_balance !== undefined &&
+    userRow.easybuy_balance !== null &&
+    userRow.easybuy_balance !== '' &&
+    Number.isFinite(Number(userRow.easybuy_balance));
+  const dbBal = hasAuthoritativeDbBal
+    ? Math.max(0, Math.round(Number(userRow.easybuy_balance)))
+    : null;
+
+  const accNum = String(userRow?.monnify_account_number || '').trim();
+  const pbAccount: MonnifyAccountInfo | undefined = accNum
+    ? {
         userId,
-        balance: Number.isFinite(dbBal) ? Math.max(0, Math.round(dbBal)) : 0,
-        account: accNum
-          ? {
-              userId,
-              accountNumber: accNum,
-              bankName: String(userRow.monnify_bank_name || 'Moniepoint / Wema Bank').trim(),
-              accountName: String(userRow.monnify_account_name || userRow.full_name || 'Naznet EasyBuy').trim(),
-              accountReference: String(userRow.monnify_account_ref || `NAZ-EB-${userId}`).trim(),
-              status: 'active',
-              updatedAt: new Date().toISOString(),
-            }
-          : undefined,
+        accountNumber: accNum,
+        bankName: String(userRow.monnify_bank_name || 'Moniepoint / Wema Bank').trim(),
+        accountName: String(userRow.monnify_account_name || userRow.full_name || userRow.name || 'Naznet EasyBuy').trim(),
+        accountReference: String(userRow.monnify_account_ref || `NAZ-EB-${userId}`).trim(),
+        status: 'active',
         updatedAt: new Date().toISOString(),
-      };
-      monnifyStore.wallets[userId] = wallet;
+      }
+    : undefined;
+
+  if (dbBal !== null) {
+    // Always align cached wallet record to authoritative PocketBase `users.easybuy_balance`
+    const drifted = !wallet || Math.round(Number(wallet.balance || 0)) !== dbBal;
+    wallet = {
+      userId,
+      balance: dbBal,
+      account: wallet?.account || pbAccount,
+      updatedAt: String(userRow.updated || new Date().toISOString()),
+    };
+    monnifyStore.wallets[userId] = wallet;
+    if (drifted && suToken) {
+      saveMonnifyStoreToPb(pbUpstream, suToken).catch(() => {});
     }
+  } else if (!wallet && pbAccount) {
+    wallet = {
+      userId,
+      balance: 0,
+      account: pbAccount,
+      updatedAt: new Date().toISOString(),
+    };
+    monnifyStore.wallets[userId] = wallet;
   }
 
-  const balance = Math.max(0, Math.round(Number(wallet?.balance || 0)));
+  const balance = dbBal !== null ? dbBal : Math.max(0, Math.round(Number(wallet?.balance || 0)));
   const recentLedger = monnifyStore.ledger
     .filter((entry) => entry.userId === userId)
     .slice(0, 30);
 
   return {
     balance,
-    monnifyAccount: wallet?.account || null,
+    monnifyAccount: wallet?.account || pbAccount || null,
     recentLedger,
+    updatedAt: wallet?.updatedAt || new Date().toISOString(),
+    balanceVersion: Date.now(),
   };
 }
 
+const userEasyBuyWalletLocks = new Map<string, Promise<any>>();
+
 /**
- * Atomic EasyBuy Balance debit/credit (Wallet 2 ONLY).
+ * Atomic EasyBuy Balance debit/credit (Wallet 2 ONLY), serialized per user.
  * Strictly isolated from Wallet 1 (`users.wallet_balance`).
  */
 export async function applyServerUserEasyBuyBalanceTransaction(
@@ -317,66 +383,104 @@ export async function applyServerUserEasyBuyBalanceTransaction(
     sourceBank?: string;
   },
   suToken: string | null
-): Promise<{ ok: boolean; newBalance: number; error?: string }> {
-  await loadMonnifyStoreFromPb(pbUpstream, suToken);
-  const current = monnifyStore.wallets[params.userId] || {
-    userId: params.userId,
-    balance: 0,
-    updatedAt: new Date().toISOString(),
-  };
+): Promise<{ ok: boolean; newBalance: number; balanceVersion?: number; error?: string }> {
+  const prev = userEasyBuyWalletLocks.get(params.userId) || Promise.resolve();
+  const run = prev
+    .catch(() => {})
+    .then(async () => {
+      await loadMonnifyStoreFromPb(pbUpstream, suToken);
+      const userRow = await fetchUserRecordFromPb(pbUpstream, params.userId, suToken);
+      const hasDbBal =
+        userRow &&
+        userRow.easybuy_balance !== undefined &&
+        userRow.easybuy_balance !== null &&
+        userRow.easybuy_balance !== '' &&
+        Number.isFinite(Number(userRow.easybuy_balance));
+      const cachedWallet = monnifyStore.wallets[params.userId];
+      const currentBalance = hasDbBal
+        ? Math.max(0, Math.round(Number(userRow.easybuy_balance)))
+        : Math.max(0, Math.round(Number(cachedWallet?.balance || 0)));
 
-  const roundedDelta = Math.round(Number(params.delta) || 0);
-  if (roundedDelta === 0) {
-    return { ok: true, newBalance: current.balance };
+      const current: MonnifyEasyBuyWalletRecord = {
+        userId: params.userId,
+        balance: currentBalance,
+        account: cachedWallet?.account,
+        updatedAt: cachedWallet?.updatedAt || new Date().toISOString(),
+      };
+
+      const roundedDelta = Math.round(Number(params.delta) || 0);
+      if (roundedDelta === 0) {
+        return { ok: true, newBalance: current.balance, balanceVersion: Date.now() };
+      }
+
+      if (roundedDelta < 0 && current.balance < Math.abs(roundedDelta)) {
+        return {
+          ok: false,
+          newBalance: current.balance,
+          balanceVersion: Date.now(),
+          error: `Insufficient EasyBuy Balance (₦${current.balance.toLocaleString('en-NG')}). Please transfer to your Monnify EasyBuy Reserved Account.`,
+        };
+      }
+
+      const nextBalance = Math.max(0, current.balance + roundedDelta);
+      const nowIso = new Date().toISOString();
+
+      // Persist authoritative PocketBase `users.easybuy_balance` FIRST before updating memory store
+      if (suToken) {
+        const pbOk = await syncUserEasyBuyFieldsToPb(
+          pbUpstream,
+          params.userId,
+          { easybuy_balance: nextBalance },
+          suToken
+        );
+        if (!pbOk) {
+          return {
+            ok: false,
+            newBalance: current.balance,
+            balanceVersion: Date.now(),
+            error: 'Failed to update EasyBuy Balance on server. Please try again.',
+          };
+        }
+      }
+
+      monnifyStore.wallets[params.userId] = {
+        ...current,
+        balance: nextBalance,
+        updatedAt: nowIso,
+      };
+
+      monnifyStore.ledger.unshift({
+        id: `EB-LDG-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+        userId: params.userId,
+        type: params.type,
+        direction: roundedDelta >= 0 ? 'credit' : 'debit',
+        amount: Math.abs(roundedDelta),
+        balanceAfter: nextBalance,
+        reference: params.reference,
+        orderId: params.orderId,
+        appId: params.appId,
+        description: params.description,
+        sourceBank: params.sourceBank,
+        createdAt: nowIso,
+      });
+
+      if (monnifyStore.ledger.length > 1000) {
+        monnifyStore.ledger = monnifyStore.ledger.slice(0, 1000);
+      }
+
+      await saveMonnifyStoreToPb(pbUpstream, suToken);
+
+      return { ok: true, newBalance: nextBalance, balanceVersion: Date.now() };
+    });
+
+  userEasyBuyWalletLocks.set(params.userId, run);
+  try {
+    return await run;
+  } finally {
+    if (userEasyBuyWalletLocks.get(params.userId) === run) {
+      userEasyBuyWalletLocks.delete(params.userId);
+    }
   }
-
-  if (roundedDelta < 0 && current.balance < Math.abs(roundedDelta)) {
-    return {
-      ok: false,
-      newBalance: current.balance,
-      error: `Insufficient EasyBuy Balance (₦${current.balance.toLocaleString('en-NG')}). Please transfer to your Monnify EasyBuy Reserved Account.`,
-    };
-  }
-
-  const nextBalance = Math.max(0, current.balance + roundedDelta);
-  const nowIso = new Date().toISOString();
-
-  monnifyStore.wallets[params.userId] = {
-    ...current,
-    balance: nextBalance,
-    updatedAt: nowIso,
-  };
-
-  monnifyStore.ledger.unshift({
-    id: `EB-LDG-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
-    userId: params.userId,
-    type: params.type,
-    direction: roundedDelta >= 0 ? 'credit' : 'debit',
-    amount: Math.abs(roundedDelta),
-    balanceAfter: nextBalance,
-    reference: params.reference,
-    orderId: params.orderId,
-    appId: params.appId,
-    description: params.description,
-    sourceBank: params.sourceBank,
-    createdAt: nowIso,
-  });
-
-  if (monnifyStore.ledger.length > 1000) {
-    monnifyStore.ledger = monnifyStore.ledger.slice(0, 1000);
-  }
-
-  await Promise.all([
-    saveMonnifyStoreToPb(pbUpstream, suToken),
-    syncUserEasyBuyFieldsToPb(
-      pbUpstream,
-      params.userId,
-      { easybuy_balance: nextBalance },
-      suToken
-    ),
-  ]);
-
-  return { ok: true, newBalance: nextBalance };
 }
 
 async function getMonnifyAccessToken(): Promise<string> {
@@ -597,11 +701,14 @@ export function registerMonnifyEasyBuyRoutes(app: Express, deps: MonnifyEasyBuyD
         );
       }
 
+      const balanceVersion = Date.now();
       const canonicalSaleCredit: ServerUserSaleCredit = {
         ...goodsSummary,
         easyBuyBalance: walletData.balance,
+        balanceVersion,
       };
 
+      res.setHeader('Cache-Control', 'no-store');
       res.json({
         success: true,
         walletName: 'EasyBuy Balance',
@@ -613,6 +720,9 @@ export function registerMonnifyEasyBuyRoutes(app: Express, deps: MonnifyEasyBuyD
         goodsTaken: canonicalSaleCredit.goodsTakenTotal,
         remainingGoodsPayment: canonicalSaleCredit.remainingGoodsPayment,
         stars: canonicalSaleCredit.stars,
+        starLevel: canonicalSaleCredit.starLevel,
+        balanceVersion,
+        updatedAt: walletData.updatedAt,
         eligible: canonicalSaleCredit.eligible,
         activeOrdersCount: canonicalSaleCredit.activeOrdersCount,
         pendingAppsCount: canonicalSaleCredit.pendingAppsCount,

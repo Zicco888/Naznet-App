@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useApp } from '../../context/AppContext';
 import { NaznetLogo } from '../common/NaznetLogo';
+import { classifyTransactionRecord } from '../../utils/transactionClassification';
 import {
   LayoutDashboard,
   Users,
@@ -98,6 +99,9 @@ import {
   pbAdminUpdateRecord,
 } from '../../lib/pocketbaseClient';
 import { PbAdminPinSetupModal } from '../modals/PbAdminPinSetupModal';
+import { WalletTransferSwapSettingsPanel } from '../admin/WalletTransferSwapSettingsPanel';
+import { AdminReconciliationPanel } from '../admin/AdminReconciliationPanel';
+import { adminReverseWalletTransfer } from '../../lib/walletTransferSwap';
 import {
   ReferralSettings,
   DEFAULT_REFERRAL_SETTINGS,
@@ -323,6 +327,9 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
 
   // Receipt Modal for View action
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
+  const [reverseTargetTx, setReverseTargetTx] = useState<Transaction | null>(null);
+  const [reverseReason, setReverseReason] = useState('');
+  const [isReversingTx, setIsReversingTx] = useState(false);
 
   // Staff search query in Staff Management table
   const [staffSearchQuery, setStaffSearchQuery] = useState('');
@@ -1173,30 +1180,52 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
   const mapSupabaseTxRow = (t: any, userLookup?: Map<string, any>): Transaction => {
     const rawType = String(t.type || 'Transaction');
     const typeLower = rawType.trim().toLowerCase();
+    const refUp = String(t.reference || '').trim().toUpperCase();
     const svcLower = String(t.service || '').trim().toLowerCase();
+    const isSwapRow =
+      refUp.startsWith('NZ-SWP-') ||
+      typeLower === 'wallet_swap' ||
+      typeLower === 'wallet_swap_in' ||
+      typeLower === 'wallet_swap_out' ||
+      String(t.category || '').toLowerCase() === 'swap';
     const isP2P =
+      refUp.startsWith('NZ-TRF-') ||
+      refUp.startsWith('TRF-') ||
+      typeLower === 'transfer_in' ||
+      typeLower === 'transfer_out' ||
       typeLower === 'naznet p2p' ||
       typeLower === 'p2p_transfer' ||
       typeLower === 'transfer' ||
       svcLower.includes('naznet account transfer') ||
       svcLower.includes('naznet transfer received');
+    const isEasyBuyRow =
+      refUp.startsWith('EB-') ||
+      typeLower.startsWith('easybuy') ||
+      String(t.category || '').toLowerCase() === 'easybuy';
     const isBankTrf =
       typeLower === 'bank transfer' ||
       typeLower === 'bank_transfer' ||
       svcLower.includes('bank transfer');
     const isNonSale =
       isP2P ||
+      isSwapRow ||
+      isEasyBuyRow ||
       isBankTrf ||
+      typeLower === 'withdrawal' ||
       typeLower === 'shop_withdraw' ||
       typeLower === 'shop_withdraw_credit' ||
       typeLower === 'referral_bonus' ||
       typeLower === 'deposit';
 
     let derivedCategory: string = t.category || t.type || 'general';
-    if (isBankTrf) {
+    if (isSwapRow) {
+      derivedCategory = 'swap';
+    } else if (isBankTrf) {
       derivedCategory = 'bank_transfer';
     } else if (isP2P) {
       derivedCategory = 'transfer';
+    } else if (isEasyBuyRow) {
+      derivedCategory = 'easybuy';
     } else if (typeLower === 'deposit') {
       derivedCategory = 'deposit';
     } else if (typeLower === 'sale' && !t.category) {
@@ -1223,17 +1252,31 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
       Number(meta.gateway_fee ?? (typeLower === 'deposit' ? t.provider_cost : 0) ?? 0) || 0
     );
 
+    const cls = classifyTransactionRecord({
+      type: rawType,
+      direction: t.direction,
+      category: derivedCategory,
+      service: t.service,
+      title: t.title,
+      details: t.details || t.description,
+      reference: t.reference || String(t.id),
+      metadata: meta,
+    });
+
     return {
       id: t.id,
       userId: t.user_id || t.customer_id,
       userName: matchedUser?.full_name || matchedUser?.name || 'Customer',
       phone: phoneVal,
       userPhoneFromKey: phoneVal,
-      service: t.service || t.title || t.type || 'Transaction',
-      type: rawType,
-      category: derivedCategory,
-      title: t.title || t.service || 'Transaction',
-      details: t.details || t.description || 'Processed',
+      service: cls.label,
+      type: isSwapRow ? 'WALLET_SWAP' : isEasyBuyRow ? cls.kind : rawType,
+      direction: cls.direction,
+      label: cls.label,
+      isCredit: cls.isCredit,
+      category: cls.category,
+      title: cls.title,
+      details: cls.subtitle || t.details || t.description || 'Processed',
       amount: absAmount,
       profit: computedProfit,
       profitAmount: computedProfit,
@@ -2145,12 +2188,22 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
     const svc = String(t.service || '').trim().toLowerCase();
     return (
       cat === 'transfer' ||
+      cat === 'swap' ||
+      cat === 'wallet_swap' ||
       cat === 'credit' ||
       type === 'naznet p2p' ||
       type === 'p2p_transfer' ||
       type === 'transfer' ||
+      type === 'transfer_in' ||
+      type === 'transfer_out' ||
+      type === 'wallet_swap' ||
+      type === 'wallet_swap_in' ||
+      type === 'wallet_swap_out' ||
       svc.includes('naznet account transfer') ||
       svc.includes('naznet transfer received') ||
+      svc.includes('transfer out') ||
+      svc.includes('transfer in') ||
+      svc.includes('wallet swap') ||
       type.includes('transfer to') ||
       type.includes('received from')
     );
@@ -4129,6 +4182,13 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
               </div>
             </div>
 
+            <WalletTransferSwapSettingsPanel
+              onToast={showToast}
+              readOnly={isSupportRole}
+            />
+
+            <AdminReconciliationPanel onToast={showToast} />
+
             <div className="bg-slate-900/90 border border-slate-800 rounded-3xl p-5 shadow-sm">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-sm font-bold text-white">Wallet Operations</h3>
@@ -4700,15 +4760,27 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                           </td>
                           <td className="py-3 px-3 font-bold text-white">
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <span>{tx.service || tx.title}</span>
+                              <span>{tx.title || tx.service}</span>
                               {isBankTransferTx(tx) && (
                                 <span className="px-1.5 py-0.2 rounded-md text-[9px] font-black bg-blue-500/20 text-blue-300 border border-blue-500/30">
                                   Bank Transfer
                                 </span>
                               )}
                               {isP2PTx(tx) && (
-                                <span className="px-1.5 py-0.2 rounded-md text-[9px] font-black bg-purple-500/20 text-purple-300 border border-purple-500/30">
-                                  Naznet P2P
+                                <span className={`px-1.5 py-0.2 rounded-md text-[9px] font-black border ${
+                                  String(tx.type || '').toLowerCase().includes('swap')
+                                    ? 'bg-teal-500/20 text-teal-300 border-teal-500/30'
+                                    : String(tx.type || '').toLowerCase() === 'transfer_in'
+                                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                                    : 'bg-rose-500/20 text-rose-300 border-rose-500/30'
+                                }`}>
+                                  {String(tx.type || '').toLowerCase().includes('swap')
+                                    ? 'Wallet Swap'
+                                    : String(tx.type || '').toLowerCase() === 'transfer_in'
+                                    ? 'Transfer In'
+                                    : String(tx.type || '').toLowerCase() === 'transfer_out'
+                                    ? 'Transfer Out'
+                                    : 'Transfer'}
                                 </span>
                               )}
                               {(() => {
@@ -4765,8 +4837,12 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                           <td className="py-3 px-3 font-mono text-slate-300">
                             {tx.userPhoneFromKey || tx.phone || '08012345678'}
                           </td>
-                          <td className="py-3 px-3 font-mono font-bold text-emerald-400">
-                            <div>₦{tx.amount.toLocaleString()}</div>
+                          <td className={`py-3 px-3 font-mono font-bold ${
+                            (tx.direction === 'CREDIT' || tx.isCredit === true) ? 'text-emerald-400' : 'text-rose-400'
+                          }`}>
+                            <div>
+                              {(tx.direction === 'CREDIT' || tx.isCredit === true) ? '+' : '-'}₦{Math.abs(Number(tx.amount || 0)).toLocaleString()}
+                            </div>
                             {Number(tx.providerCost || 0) > 0 && isSalesTx(tx) && (
                               <div className="text-[10px] font-medium text-slate-400 mt-0.5 whitespace-nowrap">
                                 Paid ₦{tx.amount.toLocaleString()} • Cost ₦{Number(tx.providerCost).toLocaleString()} •{' '}
@@ -4805,6 +4881,27 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
                                 <Eye className="w-3 h-3" />
                                 <span>View</span>
                               </button>
+
+                              {/* REVERSE TRANSFER BUTTON (P2P Transfers only, non-support, not already reversed) */}
+                              {!isSupportRole &&
+                                (String(tx.type || '').toLowerCase() === 'transfer_out' ||
+                                  String(tx.type || '').toLowerCase() === 'transfer_in') &&
+                                String(tx.status || '').toLowerCase() !== 'rolled_back' &&
+                                !tx.metadata?.reversed &&
+                                Boolean(tx.reference) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReverseReason('');
+                                      setReverseTargetTx(tx);
+                                    }}
+                                    className="px-2 py-1 bg-rose-600/25 hover:bg-rose-600 text-rose-200 hover:text-white border border-rose-500/30 rounded-lg text-[10px] font-bold transition flex items-center gap-1 cursor-pointer"
+                                    title="Reverse this transfer for both sender and receiver"
+                                  >
+                                    <RefreshCw className="w-3 h-3" />
+                                    <span>Reverse</span>
+                                  </button>
+                                )}
 
                               {/* RESEND BUTTON (Always available) */}
                               <button
@@ -5715,9 +5812,11 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
               <span className="text-[10px] font-bold text-[#AF2EBF] uppercase tracking-wider block">
                 Official Transaction Receipt
               </span>
-              <h3 className="text-base font-black text-white mt-1">{selectedTx.service || selectedTx.title}</h3>
-              <p className="text-xl font-black text-emerald-400 mt-1">
-                ₦{selectedTx.amount.toLocaleString('en-NG', { minimumFractionDigits: 2 })}
+              <h3 className="text-base font-black text-white mt-1">{selectedTx.title || selectedTx.service}</h3>
+              <p className={`text-xl font-black mt-1 tabular-nums ${
+                (selectedTx.direction === 'CREDIT' || selectedTx.isCredit === true) ? 'text-emerald-400' : 'text-rose-400'
+              }`}>
+                {(selectedTx.direction === 'CREDIT' || selectedTx.isCredit === true) ? '+' : '-'}₦{Math.abs(Number(selectedTx.amount || 0)).toLocaleString('en-NG', { minimumFractionDigits: 2 })}
               </p>
               <span className="inline-block mt-1 text-[10px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded-full">
                 {selectedTx.status}
@@ -6530,6 +6629,79 @@ export const AdminDashboardScreen: React.FC<AdminDashboardScreenProps> = ({
         }}
         showToast={showToast}
       />
+      {reverseTargetTx && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4">
+          <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-white">Reverse Transfer</h3>
+              <button
+                type="button"
+                onClick={() => setReverseTargetTx(null)}
+                className="p-1.5 rounded-full text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="bg-slate-950/70 border border-slate-800 rounded-2xl p-3.5 text-xs space-y-1.5">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Reference</span>
+                <span className="font-mono font-bold text-purple-300">{reverseTargetTx.reference}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Amount</span>
+                <span className="font-mono font-black text-emerald-400">
+                  ₦{Number(reverseTargetTx.amount || 0).toLocaleString('en-NG')}
+                </span>
+              </div>
+              <div className="text-[11px] text-slate-400 pt-1">
+                Both the sender&apos;s Transfer Out and recipient&apos;s Transfer In rows will be marked rolled back and both balances restored atomically.
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-300">Reason</label>
+              <input
+                type="text"
+                value={reverseReason}
+                onChange={(e) => setReverseReason(e.target.value)}
+                placeholder="e.g. Sent to wrong account"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:border-rose-500"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={isReversingTx}
+                onClick={() => setReverseTargetTx(null)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isReversingTx}
+                onClick={async () => {
+                  const ref = String(reverseTargetTx.reference || '').trim();
+                  if (!ref) return;
+                  setIsReversingTx(true);
+                  try {
+                    const res = await adminReverseWalletTransfer(ref, reverseReason.trim() || 'Reversed by Admin');
+                    showToast(res.message);
+                    if (res.success) {
+                      setReverseTargetTx(null);
+                      loadDashboardFromSupabase();
+                    }
+                  } finally {
+                    setIsReversingTx(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-60 text-white text-xs font-black cursor-pointer"
+              >
+                {isReversingTx ? 'Reversing...' : 'Confirm Reversal'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -10,6 +10,8 @@ export type ScreenId =
   | 'water_bill'
   | 'exam_pin'
   | 'fund_wallet'
+  | 'transfer'
+  | 'swap_wallet'
   | 'transactions'
   | 'referral'
   | 'profile'
@@ -62,14 +64,69 @@ export interface DataPlan {
   providerSynced?: boolean;
 }
 
-export type TransactionType = 'data' | 'airtime' | 'electricity' | 'water' | 'exam' | 'deposit' | 'referral_bonus' | 'bank_transfer' | 'transfer' | 'withdrawal';
+export type TransactionDirection = 'CREDIT' | 'DEBIT';
+
+export type TransactionType =
+  | 'TRANSFER_IN'
+  | 'TRANSFER_OUT'
+  | 'WALLET_SWAP'
+  | 'EASYBUY_PAYMENT'
+  | 'DATA'
+  | 'AIRTIME'
+  | 'ELECTRICITY'
+  | 'CABLE'
+  | 'WATER'
+  | 'EXAM'
+  | 'DEPOSIT'
+  | 'WITHDRAWAL'
+  | 'BANK_TRANSFER'
+  | 'SHOP_ORDER'
+  | 'INVOICE'
+  | 'REFERRAL_BONUS'
+  | 'REFUND'
+  | 'ADJUSTMENT'
+  | 'data'
+  | 'airtime'
+  | 'electricity'
+  | 'water'
+  | 'exam'
+  | 'deposit'
+  | 'referral_bonus'
+  | 'bank_transfer'
+  | 'transfer'
+  | 'transfer_in'
+  | 'transfer_out'
+  | 'wallet_swap_in'
+  | 'wallet_swap_out'
+  | 'withdrawal';
 
 export interface Transaction {
   id: string | number;
   userId?: string;
   userName?: string;
-  category?: 'data' | 'airtime' | 'electricity' | 'water' | 'exam' | 'deposit' | 'referral_bonus' | 'bank_transfer' | 'transfer' | 'withdrawal' | string;
+  category?:
+    | 'data'
+    | 'airtime'
+    | 'electricity'
+    | 'water'
+    | 'exam'
+    | 'deposit'
+    | 'referral_bonus'
+    | 'bank_transfer'
+    | 'transfer'
+    | 'swap'
+    | 'easybuy'
+    | 'withdrawal'
+    | 'market'
+    | 'invoices'
+    | string;
   type: TransactionType | string;
+  direction?: TransactionDirection;
+  wallet?: 'vtu' | 'easybuy' | 'bonus' | 'commission' | string;
+  balance_before?: number | null;
+  balance_after?: number | null;
+  idempotency_key?: string;
+  label?: string;
   title: string;
   service?: string;
   details?: string;
@@ -132,6 +189,8 @@ export interface UserSaleCredit {
   goodsCreditAvailable: number;
   pendingReservedTotal?: number;
   stars: number;
+  starLevel?: string;
+  balanceVersion?: number;
   eligible: boolean;
   activeOrdersCount: number;
   pendingAppsCount: number;
@@ -146,6 +205,11 @@ export interface User {
   phoneNumber: string;
   email: string;
   walletBalance: number;
+  easyBuyBalance?: number;
+  stars?: number;
+  starLevel?: string;
+  qualifyingTxCount?: number;
+  balanceVersion?: number;
   walletId: string;
   virtualAccountWema: {
     accountNumber: string;

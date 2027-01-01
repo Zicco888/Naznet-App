@@ -1,6 +1,6 @@
 import { buildStaffAuthHeaders } from './staffManagement';
 import { getActiveEasyBuyStaffSession } from './easyBuyStaffApi';
-import { pb } from './pocketbaseClient';
+import { pb, runPbRequest } from './pocketbaseClient';
 
 export type ActiveDataProvider = 'inlomax' | 'manual';
 export type InlomaxEnvironment = 'live' | 'sandbox';
@@ -414,13 +414,193 @@ export function generateVtuReference(
   return generateNaznetVtuTransactionId();
 }
 
+const AUTH_EXPIRED_EVENT = 'naznet_auth_expired';
+const TOKEN_REFRESH_SKEW_SECONDS = 5 * 60;
+let inFlightCustomerAuthRefresh: Promise<{ ok: boolean; status: number; token: string }> | null = null;
+let lastAuthExpiredEmitAt = 0;
+
+function readStoredPbAuthToken(): string {
+  const direct = String(pb?.authStore?.token || '').trim();
+  if (direct) return direct;
+  if (typeof window === 'undefined') return '';
+  try {
+    const raw = window.localStorage.getItem('pocketbase_auth');
+    if (!raw) return '';
+    const parsed = JSON.parse(raw) as { token?: string; record?: any; model?: any };
+    const storedToken = String(parsed?.token || '').trim();
+    if (!storedToken) return '';
+    pb.authStore.save(storedToken, parsed?.record || parsed?.model || null);
+    return storedToken;
+  } catch {
+    return '';
+  }
+}
+
+function getJwtExpSeconds(token: string): number | null {
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length !== 3) return null;
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const json = typeof atob === 'function' ? atob(padded) : '';
+    if (!json) return null;
+    const payload = JSON.parse(json) as { exp?: number };
+    return typeof payload?.exp === 'number' && Number.isFinite(payload.exp) ? payload.exp : null;
+  } catch {
+    return null;
+  }
+}
+
+function isTokenExpiredOrNearExpiry(token: string, skewSeconds = TOKEN_REFRESH_SKEW_SECONDS): boolean {
+  const exp = getJwtExpSeconds(token);
+  if (exp === null) return !pb?.authStore?.isValid;
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  return exp <= nowSeconds + skewSeconds;
+}
+
+function emitCustomerAuthExpired(reason: 'missing' | 'expired', message: string): void {
+  if (typeof window === 'undefined') return;
+  const now = Date.now();
+  if (now - lastAuthExpiredEmitAt < 1500) return;
+  lastAuthExpiredEmitAt = now;
+  window.dispatchEvent(
+    new CustomEvent(AUTH_EXPIRED_EVENT, {
+      detail: { reason, message },
+    })
+  );
+}
+
+async function refreshCustomerPbToken(): Promise<{ ok: boolean; status: number; token: string }> {
+  if (inFlightCustomerAuthRefresh) return inFlightCustomerAuthRefresh;
+  inFlightCustomerAuthRefresh = (async () => {
+    try {
+      const refreshed = await runPbRequest((client) => client.collection('users').authRefresh());
+      const freshToken = String(refreshed?.token || pb?.authStore?.token || '').trim();
+      if (freshToken) {
+        return { ok: true, status: 200, token: freshToken };
+      }
+      return { ok: false, status: 401, token: '' };
+    } catch (err: any) {
+      const status = Number(err?.status ?? 0);
+      return { ok: false, status, token: '' };
+    } finally {
+      inFlightCustomerAuthRefresh = null;
+    }
+  })();
+  return inFlightCustomerAuthRefresh;
+}
+
 function getCustomerAuthHeaders(): Record<string, string> {
-  const token = pb?.authStore?.token || '';
+  const token = readStoredPbAuthToken();
   return {
     'Content-Type': 'application/json',
     Accept: 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
+}
+
+async function getValidCustomerAuthHeaders(options?: {
+  required?: boolean;
+  forceRefresh?: boolean;
+}): Promise<{
+  ok: boolean;
+  reason?: 'missing' | 'expired';
+  message?: string;
+  headers: Record<string, string>;
+}> {
+  const baseHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
+  };
+  let token = readStoredPbAuthToken();
+  if (!token) {
+    const message = 'Your session has expired. Please sign in again to continue.';
+    if (options?.required) {
+      emitCustomerAuthExpired('missing', message);
+    }
+    return { ok: false, reason: 'missing', message, headers: baseHeaders };
+  }
+
+  const shouldRefresh = Boolean(
+    options?.forceRefresh || !pb?.authStore?.isValid || isTokenExpiredOrNearExpiry(token)
+  );
+  if (shouldRefresh) {
+    const refreshed = await refreshCustomerPbToken();
+    if (refreshed.ok && refreshed.token) {
+      token = refreshed.token;
+    } else if (refreshed.status === 401 || refreshed.status === 403) {
+      try {
+        pb.authStore.clear();
+      } catch {
+        // ignore
+      }
+      const message = 'Your session has expired. Please sign in again to continue.';
+      if (options?.required) {
+        emitCustomerAuthExpired('expired', message);
+      }
+      return { ok: false, reason: 'expired', message, headers: baseHeaders };
+    }
+    // On transient network / 5xx error, keep existing token so the server can validate it.
+  }
+
+  return {
+    ok: true,
+    headers: {
+      ...baseHeaders,
+      Authorization: `Bearer ${token}`,
+    },
+  };
+}
+
+async function fetchWithCustomerAuth(
+  url: string,
+  init: Omit<RequestInit, 'headers'>,
+  actionLabel: string
+): Promise<{ res: Response | null; authFailed: boolean; code?: string; message?: string }> {
+  const auth = await getValidCustomerAuthHeaders({ required: true });
+  if (!auth.ok) {
+    return {
+      res: null,
+      authFailed: true,
+      code: auth.reason === 'missing' ? 'AUTH_TOKEN_MISSING' : 'AUTH_TOKEN_INVALID',
+      message: auth.message || `Please sign in again to ${actionLabel}.`,
+    };
+  }
+
+  let res = await fetch(url, { ...init, headers: auth.headers });
+  if (res.status !== 401) {
+    return { res, authFailed: false };
+  }
+
+  // Token may have been rotated/invalidated server-side; attempt one silent refresh and retry.
+  const retryAuth = await getValidCustomerAuthHeaders({ required: true, forceRefresh: true });
+  if (!retryAuth.ok) {
+    return {
+      res,
+      authFailed: true,
+      code: retryAuth.reason === 'missing' ? 'AUTH_TOKEN_MISSING' : 'AUTH_TOKEN_INVALID',
+      message: retryAuth.message || `Please sign in again to ${actionLabel}.`,
+    };
+  }
+
+  res = await fetch(url, { ...init, headers: retryAuth.headers });
+  if (res.status === 401) {
+    const message = `Your session has expired. Please sign in again to ${actionLabel}.`;
+    try {
+      pb.authStore.clear();
+    } catch {
+      // ignore
+    }
+    emitCustomerAuthExpired('expired', message);
+    return {
+      res,
+      authFailed: true,
+      code: 'AUTH_TOKEN_INVALID',
+      message,
+    };
+  }
+
+  return { res, authFailed: false };
 }
 
 function getAdminAuthHeaders(): Record<string, string> {
@@ -484,17 +664,32 @@ export async function executeServerBuyData(params: {
 }): Promise<BuyDataApiResult> {
   const ref = params.reference || generateDataPurchaseReference();
   try {
-    const res = await fetch('/api/data/buy', {
-      method: 'POST',
-      headers: getCustomerAuthHeaders(),
-      body: JSON.stringify({
-        network: params.network,
-        phone_number: params.phone,
-        plan_id: params.planId,
-        plan_type: params.planType,
+    const authRes = await fetchWithCustomerAuth(
+      '/api/data/buy',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          network: params.network,
+          phone_number: params.phone,
+          plan_id: params.planId,
+          plan_type: params.planType,
+          reference: ref,
+        }),
+      },
+      'buy data'
+    );
+    if (!authRes.res) {
+      return {
+        success: false,
+        status: 'failed',
         reference: ref,
-      }),
-    });
+        network: params.network,
+        phone: params.phone,
+        code: authRes.code,
+        message: authRes.message || 'Your session has expired. Please sign in again to buy data.',
+      };
+    }
+    const res = authRes.res;
     const data = (await res.json().catch(() => ({}))) as any;
     const status: 'success' | 'pending' | 'failed' =
       data?.status === 'success' || (res.ok && data?.success)
@@ -538,9 +733,10 @@ export async function executeServerBuyData(params: {
 
 export async function checkServerDataStatus(reference: string): Promise<DataStatusResult> {
   try {
+    const auth = await getValidCustomerAuthHeaders({ required: false });
     const res = await fetch(`/api/data/status/${encodeURIComponent(reference)}`, {
       method: 'GET',
-      headers: getCustomerAuthHeaders(),
+      headers: auth.headers,
     });
     const data = (await res.json().catch(() => ({}))) as any;
     return {
@@ -569,9 +765,10 @@ export async function triggerAutoRefundDataTx(reference: string): Promise<{
   message: string;
 }> {
   try {
+    const auth = await getValidCustomerAuthHeaders({ required: false });
     const res = await fetch(`/api/data/auto-refund/${encodeURIComponent(reference)}`, {
       method: 'POST',
-      headers: getCustomerAuthHeaders(),
+      headers: auth.headers,
     });
     const data = (await res.json().catch(() => ({}))) as any;
     return {
@@ -980,16 +1177,29 @@ export async function executeServerBuyAirtime(params: {
   reference?: string;
 }): Promise<VtuPurchaseApiResult> {
   const ref = params.reference || generateVtuReference('NAZAIR');
-  const res = await fetch('/api/vtu/airtime', {
-    method: 'POST',
-    headers: getCustomerAuthHeaders(),
-    body: JSON.stringify({
-      network: params.network,
-      phone_number: params.phone,
-      amount: params.amount,
+  const authRes = await fetchWithCustomerAuth(
+    '/api/vtu/airtime',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        network: params.network,
+        phone_number: params.phone,
+        amount: params.amount,
+        reference: ref,
+      }),
+    },
+    'buy airtime'
+  );
+  if (!authRes.res) {
+    return {
+      success: false,
+      status: 'failed',
       reference: ref,
-    }),
-  });
+      code: authRes.code,
+      message: authRes.message || 'Your session has expired. Please sign in again to buy airtime.',
+    };
+  }
+  const res = authRes.res;
   const data = (await res.json().catch(() => ({}))) as any;
   const status: 'success' | 'pending' | 'failed' =
     data?.status === 'success' || (res.ok && data?.success)
@@ -1028,15 +1238,27 @@ export async function verifyServerElectricityMeter(params: {
   address?: string;
   message?: string;
 }> {
-  const res = await fetch('/api/vtu/electricity/verify', {
-    method: 'POST',
-    headers: getCustomerAuthHeaders(),
-    body: JSON.stringify({
-      serviceID: params.serviceID || params.provider || params.disco,
-      meterNum: params.meterNumber,
-      meterType: params.meterType === 'postpaid' || params.meterType === '2' ? '2' : '1',
-    }),
-  });
+  const authRes = await fetchWithCustomerAuth(
+    '/api/vtu/electricity/verify',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        serviceID: params.serviceID || params.provider || params.disco,
+        meterNum: params.meterNumber,
+        meterType: params.meterType === 'postpaid' || params.meterType === '2' ? '2' : '1',
+      }),
+    },
+    'verify your meter'
+  );
+  if (!authRes.res) {
+    return {
+      success: false,
+      verified: false,
+      meterNumber: params.meterNumber,
+      message: authRes.message || 'Your session has expired. Please sign in again.',
+    };
+  }
+  const res = authRes.res;
   const data = (await res.json().catch(() => ({}))) as any;
   const ok = Boolean(res.ok && data?.success);
   return {
@@ -1061,20 +1283,33 @@ export async function executeServerBuyElectricity(params: {
   reference?: string;
 }): Promise<VtuPurchaseApiResult> {
   const ref = params.reference || generateVtuReference('NAZELEC');
-  const res = await fetch('/api/vtu/electricity/buy', {
-    method: 'POST',
-    headers: getCustomerAuthHeaders(),
-    body: JSON.stringify({
-      serviceID: params.serviceID || params.provider,
-      providerName: params.providerName || params.provider,
-      meterNum: params.meterNumber,
-      meterType: params.meterType === 'postpaid' || params.meterType === '2' ? '2' : '1',
-      amount: params.amount,
-      phone: params.phone,
-      customerName: params.customerName,
+  const authRes = await fetchWithCustomerAuth(
+    '/api/vtu/electricity/buy',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        serviceID: params.serviceID || params.provider,
+        providerName: params.providerName || params.provider,
+        meterNum: params.meterNumber,
+        meterType: params.meterType === 'postpaid' || params.meterType === '2' ? '2' : '1',
+        amount: params.amount,
+        phone: params.phone,
+        customerName: params.customerName,
+        reference: ref,
+      }),
+    },
+    'pay electricity'
+  );
+  if (!authRes.res) {
+    return {
+      success: false,
+      status: 'failed',
       reference: ref,
-    }),
-  });
+      code: authRes.code,
+      message: authRes.message || 'Your session has expired. Please sign in again to pay electricity.',
+    };
+  }
+  const res = authRes.res;
   const data = (await res.json().catch(() => ({}))) as any;
   const status: 'success' | 'pending' | 'failed' =
     data?.status === 'success' || (res.ok && data?.success)
@@ -1113,14 +1348,25 @@ export async function verifyServerCableSmartcard(params: {
   status?: string;
   message?: string;
 }> {
-  const res = await fetch('/api/vtu/cable/verify', {
-    method: 'POST',
-    headers: getCustomerAuthHeaders(),
-    body: JSON.stringify({
-      serviceID: params.serviceID || params.provider,
-      iucNum: params.smartcardNumber,
-    }),
-  });
+  const authRes = await fetchWithCustomerAuth(
+    '/api/vtu/cable/verify',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        serviceID: params.serviceID || params.provider,
+        iucNum: params.smartcardNumber,
+      }),
+    },
+    'verify your smartcard'
+  );
+  if (!authRes.res) {
+    return {
+      success: false,
+      verified: false,
+      message: authRes.message || 'Your session has expired. Please sign in again.',
+    };
+  }
+  const res = authRes.res;
   const data = (await res.json().catch(() => ({}))) as any;
   const ok = Boolean(res.ok && data?.success);
   return {
@@ -1146,20 +1392,33 @@ export async function executeServerBuyCable(params: {
   reference?: string;
 }): Promise<VtuPurchaseApiResult> {
   const ref = params.reference || generateVtuReference('NAZCAB');
-  const res = await fetch('/api/vtu/cable/buy', {
-    method: 'POST',
-    headers: getCustomerAuthHeaders(),
-    body: JSON.stringify({
-      serviceID: params.serviceID || params.planId || params.provider,
-      provider: params.provider,
-      planName: params.planName,
-      iucNum: params.smartcardNumber,
-      phone: params.phone,
-      customerName: params.customerName,
-      amount: params.amount,
+  const authRes = await fetchWithCustomerAuth(
+    '/api/vtu/cable/buy',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        serviceID: params.serviceID || params.planId || params.provider,
+        provider: params.provider,
+        planName: params.planName,
+        iucNum: params.smartcardNumber,
+        phone: params.phone,
+        customerName: params.customerName,
+        amount: params.amount,
+        reference: ref,
+      }),
+    },
+    'pay for cable TV'
+  );
+  if (!authRes.res) {
+    return {
+      success: false,
+      status: 'failed',
       reference: ref,
-    }),
-  });
+      code: authRes.code,
+      message: authRes.message || 'Your session has expired. Please sign in again.',
+    };
+  }
+  const res = authRes.res;
   const data = (await res.json().catch(() => ({}))) as any;
   const status: 'success' | 'pending' | 'failed' =
     data?.status === 'success' || (res.ok && data?.success)
@@ -1196,17 +1455,30 @@ export async function executeServerBuyExamPin(params: {
 }): Promise<VtuPurchaseApiResult> {
   const ref = params.reference || generateVtuReference('NAZEXAM');
   const examLabel = params.examName || params.exam || params.examType;
-  const res = await fetch('/api/vtu/exam/buy', {
-    method: 'POST',
-    headers: getCustomerAuthHeaders(),
-    body: JSON.stringify({
-      serviceID: params.serviceID || params.planId || examLabel,
-      examName: examLabel,
-      quantity: params.quantity,
-      unitPrice: params.unitPrice,
+  const authRes = await fetchWithCustomerAuth(
+    '/api/vtu/exam/buy',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        serviceID: params.serviceID || params.planId || examLabel,
+        examName: examLabel,
+        quantity: params.quantity,
+        unitPrice: params.unitPrice,
+        reference: ref,
+      }),
+    },
+    'buy education PINs'
+  );
+  if (!authRes.res) {
+    return {
+      success: false,
+      status: 'failed',
       reference: ref,
-    }),
-  });
+      code: authRes.code,
+      message: authRes.message || 'Your session has expired. Please sign in again.',
+    };
+  }
+  const res = authRes.res;
   const data = (await res.json().catch(() => ({}))) as any;
   const status: 'success' | 'pending' | 'failed' =
     data?.status === 'success' || (res.ok && data?.success)

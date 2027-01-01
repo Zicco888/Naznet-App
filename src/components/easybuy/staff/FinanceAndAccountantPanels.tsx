@@ -295,7 +295,7 @@ export const FinanceDashboardPanel: React.FC<PanelProps> = ({ workspace, onRefre
         <div className="p-5 rounded-3xl bg-slate-900/90 border border-rose-500/40 space-y-3">
           <h3 className="text-sm font-black text-rose-300 flex items-center gap-2">
             <AlertTriangle className="w-4 h-4" />
-            <span>Overdue Payments (+ ₦{(settings.lateFee || 1000).toLocaleString('en-NG')} Penalty)</span>
+            <span>Overdue Payments</span>
           </h3>
           {overdueOrders.length === 0 ? (
             <p className="text-xs text-slate-400">No overdue EasyBuy payments right now.</p>
@@ -310,8 +310,8 @@ export const FinanceDashboardPanel: React.FC<PanelProps> = ({ workspace, onRefre
                     {ord.userName || ord.customerName} ({ord.customerPhone})
                   </p>
                   <p className="text-rose-200 font-mono">
-                    Remaining: ₦{Number(ord.remainingBalance ?? ord.remainingAmount ?? 0).toLocaleString('en-NG')} • Penalty: ₦
-                    {Number(ord.penaltyAmount || settings.lateFee || 1000).toLocaleString('en-NG')}
+                    {Number(ord.daysOverdue || 1)} day(s) past due • Remaining: ₦
+                    {Number(ord.remainingBalance ?? ord.remainingAmount ?? 0).toLocaleString('en-NG')}
                   </p>
                 </div>
                 <button
@@ -325,7 +325,7 @@ export const FinanceDashboardPanel: React.FC<PanelProps> = ({ workspace, onRefre
                       userName: ord.userName || ord.customerName,
                       userPhone: ord.customerPhone,
                       actionType: 'reminder_sent',
-                      note: 'Finance Officer sent overdue reminder with late fee notice.',
+                      note: 'Finance Officer sent overdue payment reminder.',
                     });
                     setBusy(false);
                     onToast(r.message || 'Reminder sent.', !r.success);

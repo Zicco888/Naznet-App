@@ -3247,7 +3247,16 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
     try {
       const authUser = await deps.resolveAuthenticatedPbUser(req);
       if (!authUser) {
-        res.status(401).json({ success: false, message: 'Please sign in to buy data.' });
+        const hasToken = Boolean(
+          String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()
+        );
+        res.status(401).json({
+          success: false,
+          code: hasToken ? 'AUTH_TOKEN_INVALID' : 'AUTH_TOKEN_MISSING',
+          message: hasToken
+            ? 'Your session has expired. Please sign in again to buy data.'
+            : 'Please sign in again to buy data.',
+        });
         return;
       }
       if (authUser.isFrozen) {
@@ -3573,8 +3582,11 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         body: JSON.stringify({
           user_id: authUser.id,
           user_phone: authUser.phone || '',
-          type: 'data',
+          type: 'DATA',
+          direction: 'DEBIT',
+          wallet: 'vtu',
           category: 'data',
+          title: `${network} ${planSize} Data`,
           receipt_type: 'vtu',
           provider_used: 'inlomax',
           network,
@@ -3588,6 +3600,9 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
           profit,
           status: 'pending',
           reference,
+          idempotency_key: reference,
+          balance_before: preDebitBalance,
+          balance_after: Math.max(0, roundNaira(preDebitBalance - sellingPrice)),
           metadata: {
             receipt_type: 'vtu',
             provider: 'Inlomax',
@@ -3792,7 +3807,8 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
               headers: pbHeaders,
               body: JSON.stringify({
                 status: 'completed',
-                type: 'data',
+                type: 'DATA',
+                direction: 'DEBIT',
                 receipt_type: 'vtu',
                 provider_used: fo.providerUsed,
                 provider_cost: fo.providerCost,
@@ -4013,7 +4029,16 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
     try {
       const authUser = await deps.resolveAuthenticatedPbUser(req);
       if (!authUser) {
-        res.status(401).json({ success: false, message: 'Sign in required.' });
+        const hasToken = Boolean(
+          String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()
+        );
+        res.status(401).json({
+          success: false,
+          code: hasToken ? 'AUTH_TOKEN_INVALID' : 'AUTH_TOKEN_MISSING',
+          message: hasToken
+            ? 'Your session has expired. Please sign in again.'
+            : 'Sign in required.',
+        });
         return;
       }
       const reference = String(req.params.reference || '').trim();
@@ -4051,7 +4076,16 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
     try {
       const authUser = await deps.resolveAuthenticatedPbUser(req);
       if (!authUser) {
-        res.status(401).json({ success: false, message: 'Sign in required.' });
+        const hasToken = Boolean(
+          String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()
+        );
+        res.status(401).json({
+          success: false,
+          code: hasToken ? 'AUTH_TOKEN_INVALID' : 'AUTH_TOKEN_MISSING',
+          message: hasToken
+            ? 'Your session has expired. Please sign in again.'
+            : 'Sign in required.',
+        });
         return;
       }
       const suToken = await deps.resolveServerPbSuperuserToken(req, false);
@@ -4274,7 +4308,16 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
     try {
       const authUser = await deps.resolveAuthenticatedPbUser(req);
       if (!authUser) {
-        res.status(401).json({ success: false, message: 'Please sign in to buy airtime.' });
+        const hasToken = Boolean(
+          String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()
+        );
+        res.status(401).json({
+          success: false,
+          code: hasToken ? 'AUTH_TOKEN_INVALID' : 'AUTH_TOKEN_MISSING',
+          message: hasToken
+            ? 'Your session has expired. Please sign in again to buy airtime.'
+            : 'Please sign in again to buy airtime.',
+        });
         return;
       }
       if (authUser.isFrozen) {
@@ -4384,8 +4427,11 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         body: JSON.stringify({
           user_id: authUser.id,
           user_phone: authUser.phone || '',
-          type: 'airtime',
+          type: 'AIRTIME',
+          direction: 'DEBIT',
+          wallet: 'vtu',
           category: 'airtime',
+          title: `${network} Airtime`,
           receipt_type: 'vtu',
           provider_used: 'inlomax',
           network,
@@ -4399,6 +4445,9 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
           profit,
           status: 'pending',
           reference,
+          idempotency_key: reference,
+          balance_before: preDebitBalance,
+          balance_after: Math.max(0, roundNaira(preDebitBalance - pricing.youPay)),
           metadata: {
             receipt_type: 'vtu',
             provider: 'Inlomax',
@@ -4577,7 +4626,16 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
     try {
       const authUser = await deps.resolveAuthenticatedPbUser(req);
       if (!authUser) {
-        res.status(401).json({ success: false, message: 'Sign in required.' });
+        const hasToken = Boolean(
+          String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()
+        );
+        res.status(401).json({
+          success: false,
+          code: hasToken ? 'AUTH_TOKEN_INVALID' : 'AUTH_TOKEN_MISSING',
+          message: hasToken
+            ? 'Your session has expired. Please sign in again.'
+            : 'Sign in required.',
+        });
         return;
       }
       const suToken = await deps.resolveServerPbSuperuserToken(req, false);
@@ -4628,7 +4686,16 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
     try {
       const authUser = await deps.resolveAuthenticatedPbUser(req);
       if (!authUser) {
-        res.status(401).json({ success: false, message: 'Please sign in to pay electricity.' });
+        const hasToken = Boolean(
+          String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()
+        );
+        res.status(401).json({
+          success: false,
+          code: hasToken ? 'AUTH_TOKEN_INVALID' : 'AUTH_TOKEN_MISSING',
+          message: hasToken
+            ? 'Your session has expired. Please sign in again to pay electricity.'
+            : 'Please sign in again to pay electricity.',
+        });
         return;
       }
       if (authUser.isFrozen) {
@@ -4717,8 +4784,11 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         body: JSON.stringify({
           user_id: authUser.id,
           user_phone: authUser.phone || '',
-          type: 'electricity',
+          type: 'ELECTRICITY',
+          direction: 'DEBIT',
+          wallet: 'vtu',
           category: 'electricity',
+          title: `${providerName} Electricity`,
           receipt_type: 'vtu',
           provider_used: 'inlomax',
           phone: meterNum,
@@ -4731,6 +4801,9 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
           profit: 0,
           status: 'pending',
           reference,
+          idempotency_key: reference,
+          balance_before: preDebitBalance,
+          balance_after: Math.max(0, roundNaira(preDebitBalance - amount)),
           metadata: {
             receipt_type: 'vtu',
             provider: 'Inlomax',
@@ -4915,7 +4988,16 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
     try {
       const authUser = await deps.resolveAuthenticatedPbUser(req);
       if (!authUser) {
-        res.status(401).json({ success: false, message: 'Sign in required.' });
+        const hasToken = Boolean(
+          String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()
+        );
+        res.status(401).json({
+          success: false,
+          code: hasToken ? 'AUTH_TOKEN_INVALID' : 'AUTH_TOKEN_MISSING',
+          message: hasToken
+            ? 'Your session has expired. Please sign in again.'
+            : 'Sign in required.',
+        });
         return;
       }
       const suToken = await deps.resolveServerPbSuperuserToken(req, false);
@@ -4965,7 +5047,16 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
     try {
       const authUser = await deps.resolveAuthenticatedPbUser(req);
       if (!authUser) {
-        res.status(401).json({ success: false, message: 'Please sign in.' });
+        const hasToken = Boolean(
+          String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()
+        );
+        res.status(401).json({
+          success: false,
+          code: hasToken ? 'AUTH_TOKEN_INVALID' : 'AUTH_TOKEN_MISSING',
+          message: hasToken
+            ? 'Your session has expired. Please sign in again to pay for cable TV.'
+            : 'Please sign in again to pay for cable TV.',
+        });
         return;
       }
       if (authUser.isFrozen) {
@@ -5047,8 +5138,11 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         body: JSON.stringify({
           user_id: authUser.id,
           user_phone: authUser.phone || '',
-          type: 'cable',
+          type: 'CABLE',
+          direction: 'DEBIT',
+          wallet: 'vtu',
           category: 'cable',
+          title: `${planName}`,
           receipt_type: 'vtu',
           provider_used: 'inlomax',
           phone: iucNum,
@@ -5061,6 +5155,9 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
           profit: 0,
           status: 'pending',
           reference,
+          idempotency_key: reference,
+          balance_before: preDebitBalance,
+          balance_after: Math.max(0, roundNaira(preDebitBalance - amount)),
           metadata: {
             receipt_type: 'vtu',
             provider: 'Inlomax',
@@ -5227,7 +5324,16 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
     try {
       const authUser = await deps.resolveAuthenticatedPbUser(req);
       if (!authUser) {
-        res.status(401).json({ success: false, message: 'Please sign in.' });
+        const hasToken = Boolean(
+          String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim()
+        );
+        res.status(401).json({
+          success: false,
+          code: hasToken ? 'AUTH_TOKEN_INVALID' : 'AUTH_TOKEN_MISSING',
+          message: hasToken
+            ? 'Your session has expired. Please sign in again to buy education PINs.'
+            : 'Please sign in again to buy education PINs.',
+        });
         return;
       }
       if (authUser.isFrozen) {
@@ -5312,8 +5418,11 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
         body: JSON.stringify({
           user_id: authUser.id,
           user_phone: authUser.phone || '',
-          type: 'exam_pin',
-          category: 'exam_pin',
+          type: 'EXAM',
+          direction: 'DEBIT',
+          wallet: 'vtu',
+          category: 'exam',
+          title: `${examName} PIN`,
           receipt_type: 'vtu',
           provider_used: 'inlomax',
           plan: `${examName} x${quantity}`,
@@ -5325,6 +5434,9 @@ export function registerInlomaxRoutes(app: Express, deps: InlomaxDataRouteDeps) 
           profit: 0,
           status: 'pending',
           reference,
+          idempotency_key: reference,
+          balance_before: preDebitBalance,
+          balance_after: Math.max(0, roundNaira(preDebitBalance - totalAmount)),
           metadata: {
             receipt_type: 'vtu',
             provider: 'Inlomax',

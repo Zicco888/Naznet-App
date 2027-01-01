@@ -7,6 +7,7 @@ export interface TransactionPinModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  onVerifyPin?: (pin: string) => Promise<{ ok: boolean; error?: string }>;
   title?: string;
   details: string;
   amount: number;
@@ -18,6 +19,7 @@ export const TransactionPinModal: React.FC<TransactionPinModalProps> = ({
   isOpen,
   onClose,
   onSuccess,
+  onVerifyPin,
   title = 'Confirm Transaction',
   details,
   amount,
@@ -69,19 +71,43 @@ export const TransactionPinModal: React.FC<TransactionPinModalProps> = ({
     setPin((prev) => prev.slice(0, -1));
   };
 
-  const verifyPinAndProceed = (enteredPin: string) => {
+  const verifyPinAndProceed = async (enteredPin: string) => {
+    if (isVerifying) return;
     if (enteredPin.length !== 4) {
       setErrorMessage('Please enter your 4-digit PIN');
       return;
     }
 
     setIsVerifying(true);
+    setErrorMessage(null);
 
-    // Fetch stored pin for current user (prioritize PocketBase transaction_pin)
+    if (onVerifyPin) {
+      try {
+        const result = await onVerifyPin(enteredPin);
+        setIsVerifying(false);
+        if (result.ok) {
+          onClose();
+          onSuccess();
+        } else {
+          triggerShake();
+          setErrorMessage(result.error || 'Incorrect PIN. Please try again.');
+          setPin('');
+          inputRef.current?.focus();
+        }
+      } catch (err: any) {
+        setIsVerifying(false);
+        triggerShake();
+        setErrorMessage(err?.message || 'Unable to verify PIN right now.');
+        setPin('');
+        inputRef.current?.focus();
+      }
+      return;
+    }
+
+    // Legacy client-side PIN check for existing callers
     const storedPin = user.transactionPin || user.pin || getUserPin(userPhone);
 
     setTimeout(() => {
-      // Default fallback for demo accounts if no pin configured yet: "1234"
       const effectivePin = storedPin || '1234';
 
       if (enteredPin === effectivePin) {
