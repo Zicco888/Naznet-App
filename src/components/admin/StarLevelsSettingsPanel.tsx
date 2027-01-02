@@ -28,15 +28,29 @@ export const StarLevelsSettingsPanel: React.FC<StarLevelsSettingsPanelProps> = (
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const [lastUpdated, setLastUpdated] = useState<{ at?: string; by?: string }>({});
+  const [lastUpdated, setLastUpdated] = useState<{
+    at?: string;
+    by?: string;
+    version?: number;
+    recordId?: string;
+  }>({});
   const [previewTx, setPreviewTx] = useState<number>(12);
 
   const loadSettings = async () => {
     setLoading(true);
     setError(null);
     const res = await fetchStarLevels({ force: true });
-    setLevels(res.starLevels.map((l) => ({ ...l })));
-    setLastUpdated({ at: res.updatedAt, by: res.updatedBy });
+    if (!res.success) {
+      setError(res.error || 'Could not load Star Levels from database.');
+    } else {
+      setLevels(res.starLevels.map((l) => ({ ...l })));
+      setLastUpdated({
+        at: res.updatedAt,
+        by: res.updatedBy,
+        version: res.version,
+        recordId: res.recordId,
+      });
+    }
     setLoading(false);
   };
 
@@ -93,20 +107,26 @@ export const StarLevelsSettingsPanel: React.FC<StarLevelsSettingsPanelProps> = (
     }
 
     setSaving(true);
-    const res = await saveAdminStarLevels(normalized);
+    const res = await saveAdminStarLevels(normalized, lastUpdated.version);
     setSaving(false);
 
-    if (!res.success || !res.starLevels) {
-      const msg = res.message || 'Could not save Star Levels settings.';
+    if (!res.success || !res.verified || !res.starLevels) {
+      const msg = res.message || 'Could not save and verify Star Levels settings.';
       setError(msg);
       onNotify?.(msg);
       return;
     }
 
+    // Always display the exact verified read-back values returned from PocketBase
     setLevels(res.starLevels.map((l) => ({ ...l })));
-    setLastUpdated({ at: new Date().toISOString(), by: 'Admin' });
+    setLastUpdated({
+      at: res.updatedAt,
+      by: res.updatedBy,
+      version: res.version,
+      recordId: res.recordId,
+    });
     const msg =
-      res.message || 'Star Levels saved! All users will see the updated levels immediately.';
+      res.message || 'Star Levels saved and verified from database!';
     setSuccessMsg(msg);
     onNotify?.(msg);
   };
@@ -152,17 +172,21 @@ export const StarLevelsSettingsPanel: React.FC<StarLevelsSettingsPanelProps> = (
         <div className="px-5 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="text-sm font-black text-white">Configure Star Requirements</h3>
-            {lastUpdated.at && (
+            {(lastUpdated.at || lastUpdated.version) && (
               <p className="text-[11px] text-slate-400 mt-0.5">
+                {lastUpdated.version ? `v${lastUpdated.version} • ` : ''}
                 Last saved:{' '}
-                {new Date(lastUpdated.at).toLocaleString('en-NG', {
-                  day: '2-digit',
-                  month: 'short',
-                  year: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
+                {lastUpdated.at
+                  ? new Date(lastUpdated.at).toLocaleString('en-NG', {
+                      day: '2-digit',
+                      month: 'short',
+                      year: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : 'Not yet recorded'}
                 {lastUpdated.by ? ` by ${lastUpdated.by}` : ''}
+                {lastUpdated.recordId ? ` • ID: ${lastUpdated.recordId}` : ''}
               </p>
             )}
           </div>

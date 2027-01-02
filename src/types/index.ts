@@ -199,6 +199,20 @@ export interface UserSaleCredit {
   orders: any[];
 }
 
+export interface StarProgressData {
+  stars: 1 | 2 | 3 | 4 | 5;
+  level: string;
+  totalTransactions: number;
+  currentTier: { star: 1 | 2 | 3 | 4 | 5; name: string; minTx: number };
+  nextTier: { star: 1 | 2 | 3 | 4 | 5; name: string; minTx: number } | null;
+  remainingToNext: number;
+  progressPercent: number;
+  isMaxLevel: boolean;
+  settingsVersion: number;
+  settingsUpdatedAt: string;
+  settingsUpdatedBy: string;
+}
+
 export interface User {
   id: string;
   fullName: string;
@@ -208,6 +222,7 @@ export interface User {
   easyBuyBalance?: number;
   stars?: number;
   starLevel?: string;
+  starProgress?: StarProgressData;
   qualifyingTxCount?: number;
   balanceVersion?: number;
   walletId: string;

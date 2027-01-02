@@ -20,6 +20,7 @@ export interface WalletBalancesSnapshot {
   easyBuyBalance: number;
   stars?: number;
   starLevel?: string;
+  starProgress?: import('../types').StarProgressData;
   qualifyingTxCount?: number;
   balanceVersion?: number;
   updatedAt?: string;
@@ -187,6 +188,7 @@ export async function fetchWalletBalancesAndSettings(): Promise<WalletBalancesSn
           ? Math.max(1, Math.min(5, Math.floor(Number(data.stars) || 1)))
           : undefined,
       starLevel: data?.starLevel ? String(data.starLevel).trim() : undefined,
+      starProgress: data?.starProgress && typeof data.starProgress === 'object' ? data.starProgress : undefined,
       qualifyingTxCount:
         data?.qualifyingTxCount !== undefined
           ? Math.max(0, Math.floor(Number(data.qualifyingTxCount) || 0))

@@ -17,9 +17,9 @@ export const DEFAULT_STAR_LEVELS: StarLevelConfigItem[] = [
   { star: 5, name: 'DIAMOND', minTx: 200 },
 ];
 
-const STAR_LEVELS_STORAGE_KEY = 'naznet_star_levels_cache_v1';
+const LEGACY_STAR_LEVELS_STORAGE_KEY = 'naznet_star_levels_cache_v1';
 
-// Mutable map kept automatically in sync whenever Admin saves new Star Levels
+// Display-only name map updated from live server responses (never persisted to localStorage)
 export const STAR_LEVEL_BY_RATING: Record<StarTier, string> = {
   1: 'BEGINNER',
   2: 'BRONZE',
@@ -60,23 +60,14 @@ export function normalizeStarLevels(raw: unknown): StarLevelConfigItem[] {
   return out;
 }
 
-function hydrateStarLevelsCache(): void {
-  if (typeof window === 'undefined') return;
+// Purge any legacy localStorage star threshold cache so browsers/apps never display stale thresholds
+if (typeof window !== 'undefined') {
   try {
-    const raw = window.localStorage.getItem(STAR_LEVELS_STORAGE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    const normalized = normalizeStarLevels(parsed);
-    memoryStarLevels = normalized;
-    for (const lvl of normalized) {
-      STAR_LEVEL_BY_RATING[lvl.star] = lvl.name;
-    }
+    window.localStorage.removeItem(LEGACY_STAR_LEVELS_STORAGE_KEY);
   } catch {
-    // ignore corrupt cache
+    // ignore storage errors
   }
 }
-
-hydrateStarLevelsCache();
 
 export function getCachedStarLevels(): StarLevelConfigItem[] {
   return memoryStarLevels.map((l) => ({ ...l }));
@@ -90,7 +81,7 @@ export function applyStarLevelsCache(levels: StarLevelConfigItem[]): StarLevelCo
   }
   if (typeof window !== 'undefined') {
     try {
-      window.localStorage.setItem(STAR_LEVELS_STORAGE_KEY, JSON.stringify(normalized));
+      window.localStorage.removeItem(LEGACY_STAR_LEVELS_STORAGE_KEY);
       window.dispatchEvent(
         new CustomEvent('naznet_star_levels_updated', {
           detail: { starLevels: normalized },
@@ -373,14 +364,20 @@ export function getUserStars(
 const syncedSessionUsers = new Map<string, number>();
 
 export interface SyncUserStarsResponse extends UserStarResult {
+  userId?: string;
   upgraded?: boolean;
+  lastCelebratedStar?: number;
   previousStars?: number;
   previousLevel?: string;
+  starProgress?: import('../types').StarProgressData;
+  settingsVersion?: number;
+  settingsUpdatedAt?: string;
+  settingsUpdatedBy?: string;
 }
 
 /**
- * Syncs a user's calculated stars to PocketBase `users` collection via the server.
- * Re-syncs whenever `txCountHint` changes or `force: true` is passed.
+ * Fetches & syncs a user's authoritative stars and progress strictly from the SERVER.
+ * Never trusts client/localStorage thresholds or counts.
  */
 export async function syncUserStars(
   userIdOrUid: string,
@@ -399,6 +396,7 @@ export async function syncUserStars(
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
+      cache: 'no-store',
       body: JSON.stringify({ userId: key }),
     });
     if (!res.ok) {
@@ -412,37 +410,54 @@ export async function syncUserStars(
       applyStarLevelsCache(data.starLevels);
     }
 
-    const result = getUserStars({
-      stars: data.stars,
-      totalTransactions: data.totalTransactions,
-      totalReferrals: data.totalReferrals,
-    });
+    const sp = data.starProgress && typeof data.starProgress === 'object' ? data.starProgress : undefined;
+    const serverStars = Math.max(1, Math.min(5, Math.floor(Number(sp?.stars ?? data.stars ?? 1)))) as StarTier;
+    const serverLevel = String(sp?.level || data.level || STAR_LEVEL_BY_RATING[serverStars] || 'BEGINNER').trim();
+    const serverTx = Math.max(0, Math.floor(Number(sp?.totalTransactions ?? data.totalTransactions ?? 0)));
+    const serverRefs = Math.max(0, Math.floor(Number(data.totalReferrals ?? 0)));
 
     const response: SyncUserStarsResponse = {
-      ...result,
+      userId: typeof data.userId === 'string' ? data.userId : key,
+      stars: serverStars,
+      level: serverLevel,
+      totalTransactions: serverTx,
+      totalReferrals: serverRefs,
       upgraded: Boolean(data.upgraded),
+      lastCelebratedStar: typeof data.lastCelebratedStar === 'number' ? data.lastCelebratedStar : undefined,
       previousStars: typeof data.previousStars === 'number' ? data.previousStars : undefined,
       previousLevel: typeof data.previousLevel === 'string' ? data.previousLevel : undefined,
+      starProgress: sp,
+      settingsVersion: typeof data.settingsVersion === 'number' ? data.settingsVersion : undefined,
+      settingsUpdatedAt: typeof data.settingsUpdatedAt === 'string' ? data.settingsUpdatedAt : undefined,
+      settingsUpdatedBy: typeof data.settingsUpdatedBy === 'string' ? data.settingsUpdatedBy : undefined,
     };
-
-    if (response.upgraded && typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('naznet_star_upgraded', {
-          detail: {
-            stars: response.stars,
-            level: response.level,
-            totalTransactions: response.totalTransactions,
-            previousStars: response.previousStars,
-            previousLevel: response.previousLevel,
-          },
-        })
-      );
-    }
 
     return response;
   } catch {
     syncedSessionUsers.delete(key);
     return null;
+  }
+}
+
+/**
+ * Records on the server that the user has seen the LEVEL UP popup for `stars`,
+ * so it will never reappear on reload, app reopen, or recalculation.
+ */
+export async function acknowledgeStarUpgrade(userId: string, stars: number): Promise<void> {
+  const cleanId = String(userId || '').trim();
+  const s = Math.floor(Number(stars) || 0);
+  if (!cleanId || cleanId === 'guest' || s < 1 || s > 5) return;
+  try {
+    await fetch('/api/users/acknowledge-star-upgrade', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ userId: cleanId, stars: s }),
+    });
+  } catch {
+    // non-fatal
   }
 }
 

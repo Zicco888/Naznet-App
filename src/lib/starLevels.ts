@@ -12,41 +12,67 @@ export type { StarLevelConfigItem };
 
 const STAR_LEVELS_EVENT = 'naznet_star_levels_updated';
 
-export async function fetchStarLevels(options?: { force?: boolean }): Promise<{
+export async function fetchStarLevels(_options?: { force?: boolean }): Promise<{
+  success: boolean;
   starLevels: StarLevelConfigItem[];
+  version?: number;
   updatedAt?: string;
   updatedBy?: string;
+  recordId?: string;
+  error?: string;
 }> {
-  if (!options?.force) {
-    // Still refresh in background via caller, return network result
-  }
   try {
     const res = await fetch('/api/settings/star-levels', {
       method: 'GET',
       headers: { Accept: 'application/json' },
+      cache: 'no-store',
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data?.success && Array.isArray(data?.starLevels)) {
       const normalized = applyStarLevelsCache(data.starLevels);
       return {
+        success: true,
         starLevels: normalized,
+        version: typeof data.version === 'number' ? data.version : undefined,
         updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
         updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
+        recordId: typeof data.recordId === 'string' ? data.recordId : undefined,
       };
     }
-  } catch {
-    // Fallback to cached/default levels
+    return {
+      success: false,
+      starLevels: getCachedStarLevels(),
+      error: String(data?.message || `Failed to load Star Levels (${res.status})`),
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      starLevels: getCachedStarLevels(),
+      error: err?.message || 'Network error loading Star Levels.',
+    };
   }
-  return {
-    starLevels: getCachedStarLevels(),
-  };
 }
 
-export async function saveAdminStarLevels(levels: StarLevelConfigItem[]): Promise<{
+export async function saveAdminStarLevels(
+  levels: StarLevelConfigItem[],
+  expectedVersion?: number
+): Promise<{
   success: boolean;
+  status?: number;
   starLevels?: StarLevelConfigItem[];
+  version?: number;
+  updatedAt?: string;
+  updatedBy?: string;
+  recordId?: string;
+  verified?: boolean;
   message?: string;
-  syncStats?: { totalUsers: number; updatedCount: number; upgradedCount: number } | null;
+  syncStats?: {
+    totalUsers: number;
+    updatedCount: number;
+    upgradedCount: number;
+    aborted?: boolean;
+    reason?: string;
+  } | null;
 }> {
   try {
     const res = await fetch('/api/admin/settings/star-levels', {
@@ -55,21 +81,32 @@ export async function saveAdminStarLevels(levels: StarLevelConfigItem[]): Promis
         'Content-Type': 'application/json',
         Accept: 'application/json',
       }),
-      body: JSON.stringify({ starLevels: levels }),
+      cache: 'no-store',
+      body: JSON.stringify({
+        starLevels: levels,
+        ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+      }),
     });
     const data = await res.json().catch(() => ({}));
-    if (res.ok && data?.success && Array.isArray(data?.starLevels)) {
+    if (res.ok && data?.success && data?.verified === true && Array.isArray(data?.starLevels)) {
       const normalized = applyStarLevelsCache(data.starLevels);
       return {
         success: true,
+        status: res.status,
         starLevels: normalized,
-        message: String(data.message || 'Star Levels updated successfully!'),
+        version: typeof data.version === 'number' ? data.version : undefined,
+        updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
+        updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
+        recordId: typeof data.recordId === 'string' ? data.recordId : undefined,
+        verified: true,
+        message: String(data.message || 'Star Levels saved and verified!'),
         syncStats: data.syncStats || null,
       };
     }
     return {
       success: false,
-      message: String(data?.message || 'Could not save Star Levels settings.'),
+      status: res.status,
+      message: String(data?.message || 'Could not save and verify Star Levels settings.'),
     };
   } catch (err: any) {
     return {
@@ -86,32 +123,28 @@ export function useStarLevels() {
   const refresh = async () => {
     setLoading(true);
     const res = await fetchStarLevels({ force: true });
-    setStarLevels(res.starLevels);
+    if (res.success) setStarLevels(res.starLevels);
     setLoading(false);
     return res;
   };
 
   useEffect(() => {
     let active = true;
-    fetchStarLevels().then((res) => {
-      if (active) setStarLevels(res.starLevels);
+    fetchStarLevels({ force: true }).then((res) => {
+      if (active && res.success) setStarLevels(res.starLevels);
     });
 
     const handleUpdated = (ev: Event) => {
       const detail = (ev as CustomEvent)?.detail;
       if (Array.isArray(detail?.starLevels)) {
         setStarLevels(normalizeStarLevels(detail.starLevels));
-      } else {
-        setStarLevels(getCachedStarLevels());
       }
     };
 
     window.addEventListener(STAR_LEVELS_EVENT, handleUpdated);
-    window.addEventListener('storage', handleUpdated);
     return () => {
       active = false;
       window.removeEventListener(STAR_LEVELS_EVENT, handleUpdated);
-      window.removeEventListener('storage', handleUpdated);
     };
   }, []);
 

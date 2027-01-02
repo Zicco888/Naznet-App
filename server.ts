@@ -24,10 +24,12 @@ import {
 import {
   registerStarLevelsRoutes,
   computeStarFromLevels,
+  buildServerStarProgress,
   getCachedStarLevels,
   loadStarLevelsFromPb,
   isQualifyingSuccessfulStarTransaction,
   type StarLevelConfigItem,
+  type ServerStarProgress,
 } from './server/starLevelsRoutes.ts';
 import { registerEasyBuyActivityRoutes } from './server/easyBuyActivityRoutes.ts';
 import { registerInlomaxRoutes, setDataFailoverBridge } from './server/inlomaxRoutes.ts';
@@ -8455,6 +8457,7 @@ export function createApp() {
       const needed: Array<{ name: string; type: string }> = [
         { name: 'stars', type: 'number' },
         { name: 'star_level', type: 'text' },
+        { name: 'star_level_celebrated', type: 'number' },
         { name: 'total_transactions', type: 'number' },
         { name: 'total_referrals', type: 'number' },
         { name: 'wallet_balance', type: 'number' },
@@ -8541,7 +8544,8 @@ export function createApp() {
     if (suToken) headers.Authorization = `Bearer ${suToken}`;
     const safeUserId = escapePbFilterString(String(matched.id));
 
-    await loadStarLevelsFromPb(POCKETBASE_UPSTREAM, suToken, false);
+    // Always read live singleton star settings from PocketBase — never trust stale memory cache
+    const starStore = await loadStarLevelsFromPb(POCKETBASE_UPSTREAM, suToken, true);
 
     // Fetch qualifying SUCCESSFUL transactions (Buy Data, Airtime, Electricity, Exam PIN, Fund Wallet, EasyBuy payment) & referrals
     let totalTransactions = 0;
@@ -8599,25 +8603,52 @@ export function createApp() {
 
     const prevStars = Math.max(0, Math.floor(Number(matched.stars ?? 0)));
     const prevLevel = String(matched.star_level || '').trim();
+    const lastCelebratedStar = Math.max(0, Math.floor(Number(matched.star_level_celebrated ?? 0)));
 
-    // Single Source of Truth formula using live Admin-configured Star Levels
-    const activeLevels = getCachedStarLevels();
-    const computed = computeServerUserStars(totalTransactions, activeLevels);
-    const finalStars = computed.stars;
-    const finalLevel = computed.level;
-    const upgraded = prevStars >= 1 && finalStars > prevStars;
+    // Single Source of Truth formula using live PocketBase singleton Star Levels
+    const activeLevels = starStore.starLevels;
+    const starProgress = buildServerStarProgress(totalTransactions, starStore);
+    const finalStars = starProgress.stars;
+    const finalLevel = starProgress.level;
+
+    // Only treat as a genuine level-up when star exceeds BOTH previous stored star AND last celebrated star!
+    // Prevents repeat LEVEL UP popups after recalculation flips or page reloads.
+    const genuineIncrease =
+      (prevStars >= 1 && finalStars > prevStars) || (lastCelebratedStar >= 1 && finalStars > lastCelebratedStar);
+    const upgraded = genuineIncrease && finalStars > lastCelebratedStar && finalStars > 1;
 
     if (syncBackToUsers && suToken) {
-      persistUserStarsToPb(
+      await persistUserStarsToPb(
         matched,
         finalStars,
         finalLevel,
         totalTransactions,
         totalReferrals,
         suToken
-      ).catch(() => {});
+      ).catch(() => false);
 
-      if (upgraded) {
+      // Initialize star_level_celebrated on first sync for Star 1+ users who haven't been tracked yet
+      // so existing Star 2+ users don't get spammed with a fake LEVEL UP popup on first load.
+      if (lastCelebratedStar === 0 && !upgraded && finalStars >= 1) {
+        ensureUsersStarFieldsInPb(suToken)
+          .then(() =>
+            fetch(
+              `${POCKETBASE_UPSTREAM}/api/collections/users/records/${encodeURIComponent(String(matched.id))}`,
+              {
+                method: 'PATCH',
+                headers: {
+                  Authorization: `Bearer ${suToken}`,
+                  'Content-Type': 'application/json',
+                  Accept: 'application/json',
+                },
+                body: JSON.stringify({ star_level_celebrated: finalStars }),
+              }
+            )
+          )
+          .catch(() => {});
+      }
+
+      if (upgraded && prevStars >= 1 && finalStars > prevStars) {
         fetch(`${POCKETBASE_UPSTREAM}/api/collections/notifications/records`, {
           method: 'POST',
           headers: {
@@ -8642,9 +8673,14 @@ export function createApp() {
       totalTransactions,
       totalReferrals,
       upgraded,
+      lastCelebratedStar: lastCelebratedStar || finalStars,
       previousStars: prevStars >= 1 ? prevStars : undefined,
       previousLevel: prevLevel || undefined,
       starLevels: activeLevels,
+      starProgress,
+      settingsVersion: starStore.version,
+      settingsUpdatedAt: starStore.updatedAt,
+      settingsUpdatedBy: starStore.updatedBy,
     };
   }
 
@@ -8690,6 +8726,15 @@ export function createApp() {
         txCount: metrics.totalTransactions,
         totalTransactions: metrics.totalTransactions,
         totalReferrals: metrics.totalReferrals,
+        upgraded: metrics.upgraded,
+        lastCelebratedStar: metrics.lastCelebratedStar,
+        previousStars: metrics.previousStars,
+        previousLevel: metrics.previousLevel,
+        starLevels: metrics.starLevels,
+        starProgress: metrics.starProgress,
+        settingsVersion: metrics.settingsVersion,
+        settingsUpdatedAt: metrics.settingsUpdatedAt,
+        settingsUpdatedBy: metrics.settingsUpdatedBy,
         eligible: metrics.stars >= 2,
         message:
           metrics.stars < 2
@@ -8833,6 +8878,7 @@ export function createApp() {
         res.status(404).json({ success: false, message: 'User not found.' });
         return;
       }
+      res.setHeader('Cache-Control', 'no-store');
       res.json({
         success: true,
         userId: found.userId,
@@ -8842,12 +8888,71 @@ export function createApp() {
         totalTransactions: found.totalTransactions,
         totalReferrals: found.totalReferrals,
         upgraded: Boolean((found as any).upgraded),
+        lastCelebratedStar: Number((found as any).lastCelebratedStar || 0),
         previousStars: (found as any).previousStars,
         previousLevel: (found as any).previousLevel,
-        starLevels: getCachedStarLevels(),
+        starLevels: (found as any).starLevels || getCachedStarLevels(),
+        starProgress: (found as any).starProgress,
+        settingsVersion: (found as any).settingsVersion,
+        settingsUpdatedAt: (found as any).settingsUpdatedAt,
+        settingsUpdatedBy: (found as any).settingsUpdatedBy,
       });
     } catch (err: any) {
       res.status(500).json({ success: false, message: err?.message || 'Failed to sync user stars.' });
+    }
+  });
+
+  // Persists the highest star tier whose LEVEL UP popup the user has already seen (shared across web & app)
+  app.post('/api/users/acknowledge-star-upgrade', async (req: Request, res: Response) => {
+    try {
+      const userId = String(req.body?.userId || '').trim();
+      const stars = Math.floor(Number(req.body?.stars || 0));
+      if (!userId || userId.length < 3 || userId.length > 64 || !Number.isFinite(stars) || stars < 1 || stars > 5) {
+        res.status(400).json({ success: false, message: 'Valid userId and stars (1-5) are required.' });
+        return;
+      }
+      const suToken = await resolveServerPbSuperuserToken(req, false);
+      if (!suToken) {
+        res.status(503).json({ success: false, message: 'Database connection unavailable.' });
+        return;
+      }
+      await ensureUsersStarFieldsInPb(suToken);
+      const getRes = await fetch(
+        `${POCKETBASE_UPSTREAM}/api/collections/users/records/${encodeURIComponent(userId)}`,
+        {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${suToken}`, Accept: 'application/json' },
+          cache: 'no-store',
+        }
+      );
+      if (!getRes.ok) {
+        res.status(404).json({ success: false, message: 'User not found.' });
+        return;
+      }
+      const uRec = (await getRes.json()) as any;
+      const existing = Math.max(0, Math.floor(Number(uRec?.star_level_celebrated ?? 0)));
+      const nextCelebrated = Math.max(existing, stars);
+      if (nextCelebrated !== existing) {
+        const patchRes = await fetch(
+          `${POCKETBASE_UPSTREAM}/api/collections/users/records/${encodeURIComponent(userId)}`,
+          {
+            method: 'PATCH',
+            headers: {
+              Authorization: `Bearer ${suToken}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({ star_level_celebrated: nextCelebrated }),
+          }
+        );
+        if (!patchRes.ok) {
+          res.status(500).json({ success: false, message: 'Failed to save celebrated star level.' });
+          return;
+        }
+      }
+      res.json({ success: true, starLevelCelebrated: nextCelebrated });
+    } catch (err: any) {
+      res.status(500).json({ success: false, message: err?.message || 'Failed to acknowledge star upgrade.' });
     }
   });
 
@@ -9024,8 +9129,10 @@ export function createApp() {
         fetchAllPbCollectionRecords('referrals', suToken),
       ]);
 
-      await loadStarLevelsFromPb(POCKETBASE_UPSTREAM, suToken, false);
-      const activeLevels = getCachedStarLevels();
+      // Always force-reload the single database star settings record and pin its version for this run
+      const starStore = await loadStarLevelsFromPb(POCKETBASE_UPSTREAM, suToken, true);
+      const runVersion = starStore.version;
+      const activeLevels = starStore.starLevels;
 
       const txCountByUser = new Map<string, number>();
       for (const tx of allTransactions) {
@@ -9047,6 +9154,15 @@ export function createApp() {
       for (const u of users) {
         const uid = String(u?.id || '').trim();
         if (!uid) continue;
+        // Guard against stale recalculation overwriting newer admin settings
+        const liveCheck = await loadStarLevelsFromPb(POCKETBASE_UPSTREAM, suToken, true);
+        if (liveCheck.version > runVersion) {
+          res.status(409).json({
+            success: false,
+            message: `Recalculation aborted because newer Star Levels settings (v${liveCheck.version}) were saved mid-run.`,
+          });
+          return;
+        }
         const prevStars = Math.max(0, Math.floor(Number(u.stars ?? 0)));
         const txCount = txCountByUser.get(uid) || 0;
         const refCount = refCountByUser.get(uid) || 0;
@@ -10269,6 +10385,7 @@ export function createApp() {
     rawTxCount: number;
     stars: 1 | 2 | 3 | 4 | 5;
     starLevel: string;
+    starProgress: ServerStarProgress;
     userRow: any | null;
   }> {
     const authTok = suToken || userToken || '';
@@ -10318,9 +10435,10 @@ export function createApp() {
       if (isQualifyingSuccessfulStarTransaction(item)) qualifyingTxCount++;
     }
 
-    await loadStarLevelsFromPb(POCKETBASE_UPSTREAM, suToken, false);
-    const activeLevels = getCachedStarLevels();
-    const starComputed = computeServerUserStars(qualifyingTxCount, activeLevels);
+    // Always load live singleton star settings from PocketBase (never stale cache)
+    const starStore = await loadStarLevelsFromPb(POCKETBASE_UPSTREAM, suToken, true);
+    const starProgress = buildServerStarProgress(qualifyingTxCount, starStore);
+    const starComputed = { stars: starProgress.stars, level: starProgress.level };
 
     // NEVER silently overwrite `users.wallet_balance` during a read!
     // Only sync star metadata (stars, star_level, total_transactions).
@@ -10336,7 +10454,7 @@ export function createApp() {
         patchBody.total_transactions = qualifyingTxCount;
       }
       if (Object.keys(patchBody).length > 0) {
-        ensureUsersStarFieldsInPb(suToken)
+        await ensureUsersStarFieldsInPb(suToken)
           .then(() =>
             fetch(
               `${POCKETBASE_UPSTREAM}/api/collections/users/records/${encodeURIComponent(userId)}`,
@@ -10362,6 +10480,7 @@ export function createApp() {
       rawTxCount: txs.length,
       stars: starComputed.stars,
       starLevel: starComputed.level,
+      starProgress,
       userRow,
     };
   }
@@ -13770,9 +13889,22 @@ export function createApp() {
       }
       return null;
     },
-    onStarLevelsUpdated: async (levels, suToken) => {
+    onStarLevelsUpdated: async (levels, suToken, expectedVersion) => {
       if (!suToken) return { totalUsers: 0, updatedCount: 0, upgradedCount: 0 };
       await ensureUsersStarFieldsInPb(suToken);
+
+      // Verify this recalculation still matches the latest version in PocketBase
+      const liveCheckBefore = await loadStarLevelsFromPb(POCKETBASE_UPSTREAM, suToken, true);
+      if (liveCheckBefore.version > expectedVersion) {
+        return {
+          totalUsers: 0,
+          updatedCount: 0,
+          upgradedCount: 0,
+          aborted: true,
+          reason: `Aborted stale recalculation (v${expectedVersion} < live v${liveCheckBefore.version})`,
+        };
+      }
+
       const [users, allTransactions, allReferrals] = await Promise.all([
         fetchAllPbCollectionRecords('users', suToken),
         fetchAllPbCollectionRecords('transactions', suToken),
@@ -13797,6 +13929,7 @@ export function createApp() {
         const uid = String(u?.id || '').trim();
         if (!uid) continue;
         const prevStars = Math.max(0, Math.floor(Number(u.stars ?? 0)));
+        const lastCelebrated = Math.max(0, Math.floor(Number(u.star_level_celebrated ?? 0)));
         const txCount = txCountByUser.get(uid) || 0;
         const refCount = refCountByUser.get(uid) || 0;
         const computed = computeServerUserStars(txCount, levels);
@@ -13809,7 +13942,7 @@ export function createApp() {
           suToken
         );
         if (changed) updatedCount++;
-        if (prevStars >= 1 && computed.stars > prevStars) {
+        if (prevStars >= 1 && computed.stars > prevStars && computed.stars > lastCelebrated) {
           upgradedCount++;
           fetch(`${POCKETBASE_UPSTREAM}/api/collections/notifications/records`, {
             method: 'POST',

@@ -47,6 +47,7 @@ export interface WalletTransferSwapDeps {
     rawTxCount?: number;
     stars?: number;
     starLevel?: string;
+    starProgress?: any;
     userRow: any | null;
   }>;
   onEasyBuyWalletCredited?: (
@@ -866,6 +867,7 @@ export function registerWalletTransferSwapRoutes(
         easyBuyBalance: Math.max(0, Math.round(Number(ebWal.balance || 0))),
         stars,
         starLevel,
+        starProgress: mainWal.starProgress,
         qualifyingTxCount: Math.max(0, Math.floor(Number(mainWal.txCount || 0))),
         balanceVersion: Date.now(),
         updatedAt: ebWal.updatedAt || new Date().toISOString(),

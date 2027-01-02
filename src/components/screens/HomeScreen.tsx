@@ -19,11 +19,10 @@ import {
 } from '../../lib/virtualAccounts';
 import { fetchMyEasyBuyWalletSnapshot, EasyBuyWalletSnapshot } from '../../lib/easyBuyApi';
 import {
-  countSuccessfulStarTransactions,
-  getStarProgress,
+  acknowledgeStarUpgrade,
   syncUserStars,
 } from '../../utils/starLogic';
-import { useStarLevels } from '../../lib/starLevels';
+import type { StarProgressData } from '../../types';
 import { isBuilderMode } from '../../utils/authGuard';
 import { TransactionPinModal } from '../common/TransactionPinModal';
 import { hasUserPin } from '../../utils/pinStorage';
@@ -112,9 +111,10 @@ export const HomeScreen: React.FC = () => {
   const [showNotificationsDrawer, setShowNotificationsDrawer] = useState(false);
   const [showCableTvModal, setShowCableTvModal] = useState(false);
   const [showWithdrawModal, setShowWithdrawModal] = useState(false);
-  const { starLevels } = useStarLevels();
-  const [serverStarTxCount, setServerStarTxCount] = useState<number | null>(null);
+  const [serverStarProgress, setServerStarProgress] = useState<StarProgressData | null>(null);
+  const celebratedStarRef = useRef<number>(0);
   const [starUpgradePopup, setStarUpgradePopup] = useState<{
+    userId: string;
     stars: number;
     level: string;
     totalTransactions: number;
@@ -370,35 +370,51 @@ export const HomeScreen: React.FC = () => {
       ? user.balance
       : 0;
 
-  // Single Source of Truth Star Rating from server `users.stars` / `users.star_level`
-  const localSuccessfulTxCount = countSuccessfulStarTransactions(transactions);
-  const transactionCount =
-    typeof contextUser?.qualifyingTxCount === 'number'
-      ? contextUser.qualifyingTxCount
-      : serverStarTxCount !== null
-      ? serverStarTxCount
-      : localSuccessfulTxCount;
-  const baseStarRating = getStarProgress(transactionCount, starLevels);
-  const canonicalServerStars =
-    typeof contextUser?.stars === 'number' && contextUser.stars >= 1
-      ? (Math.max(1, Math.min(5, Math.floor(contextUser.stars))) as 1 | 2 | 3 | 4 | 5)
-      : baseStarRating.stars;
-  const starRating = {
-    ...baseStarRating,
-    stars: canonicalServerStars,
-    level: contextUser?.starLevel || baseStarRating.level,
-  };
+  // SINGLE SOURCE OF TRUTH: Star level, progress, remaining count, and next tier ALL come strictly from the server.
+  // Never mix server stars with frontend-calculated thresholds!
+  const activeServerStarProgress: StarProgressData | null =
+    serverStarProgress || contextUser?.starProgress || null;
+  const starRating = activeServerStarProgress
+    ? activeServerStarProgress
+    : {
+        stars: (typeof contextUser?.stars === 'number' && contextUser.stars >= 1
+          ? Math.max(1, Math.min(5, Math.floor(contextUser.stars)))
+          : 1) as 1 | 2 | 3 | 4 | 5,
+        level: contextUser?.starLevel || 'BEGINNER',
+        totalTransactions: Math.max(0, Math.floor(Number(contextUser?.qualifyingTxCount ?? 0))),
+        currentTier: {
+          star: (typeof contextUser?.stars === 'number' && contextUser.stars >= 1
+            ? Math.max(1, Math.min(5, Math.floor(contextUser.stars)))
+            : 1) as 1 | 2 | 3 | 4 | 5,
+          name: contextUser?.starLevel || 'BEGINNER',
+          minTx: 0,
+        },
+        nextTier: null as StarProgressData['nextTier'],
+        remainingToNext: 0,
+        progressPercent: 0,
+        isMaxLevel: false,
+      };
+  const transactionCount = starRating.totalTransactions;
 
-  // Auto-sync user stars to PocketBase `users` collection & detect level upgrades
+  // Sync user stars from PocketBase server & show LEVEL UP popup ONCE per genuine server-confirmed increase
   useEffect(() => {
     const syncKey = String(contextUser?.id || contextUser?.referralCode || '').trim();
     if (!syncKey || syncKey === 'guest') return;
     let active = true;
-    syncUserStars(syncKey).then((res) => {
+    syncUserStars(syncKey, { force: true }).then((res) => {
       if (!active || !res) return;
-      setServerStarTxCount(res.totalTransactions);
-      if (res.upgraded) {
+      if (res.starProgress) {
+        setServerStarProgress(res.starProgress);
+      }
+      if (
+        res.upgraded &&
+        res.stars > 1 &&
+        res.stars > celebratedStarRef.current
+      ) {
+        celebratedStarRef.current = res.stars;
+        const targetUid = res.userId || String(contextUser?.id || '').trim();
         setStarUpgradePopup({
+          userId: targetUid,
           stars: res.stars,
           level: res.level,
           totalTransactions: res.totalTransactions,
@@ -409,48 +425,6 @@ export const HomeScreen: React.FC = () => {
       active = false;
     };
   }, [contextUser?.id, contextUser?.referralCode]);
-
-  // Also celebrate immediately if user crosses a threshold locally or admin lowers a requirement
-  useEffect(() => {
-    const userKey = String(contextUser?.id || user?.id || '').trim();
-    if (!userKey || userKey === 'guest') return;
-    const storageKey = `naznet_last_seen_star_${userKey}`;
-    try {
-      const raw = window.localStorage.getItem(storageKey);
-      if (raw === null) {
-        window.localStorage.setItem(storageKey, String(starRating.stars));
-        return;
-      }
-      const prev = Math.max(1, Math.min(5, Math.floor(Number(raw) || 1)));
-      if (starRating.stars > prev) {
-        window.localStorage.setItem(storageKey, String(starRating.stars));
-        setStarUpgradePopup({
-          stars: starRating.stars,
-          level: starRating.level,
-          totalTransactions: starRating.totalTransactions,
-        });
-      } else if (starRating.stars < prev) {
-        // Keep baseline aligned if admin raised a threshold
-        window.localStorage.setItem(storageKey, String(starRating.stars));
-      }
-    } catch {
-      // ignore storage errors
-    }
-  }, [contextUser?.id, user?.id, starRating.stars, starRating.level, starRating.totalTransactions]);
-
-  useEffect(() => {
-    const handleUpgrade = (ev: Event) => {
-      const d = (ev as CustomEvent)?.detail;
-      if (!d?.stars || !d?.level) return;
-      setStarUpgradePopup({
-        stars: Number(d.stars),
-        level: String(d.level),
-        totalTransactions: Number(d.totalTransactions || transactionCount),
-      });
-    };
-    window.addEventListener('naznet_star_upgraded', handleUpgrade);
-    return () => window.removeEventListener('naznet_star_upgraded', handleUpgrade);
-  }, [transactionCount]);
   const liveReferral =
     typeof contextUser?.referralBalance === 'number'
       ? contextUser.referralBalance
@@ -885,7 +859,9 @@ export const HomeScreen: React.FC = () => {
                 <span className="mt-1.5 text-[10px] font-bold text-purple-100 leading-tight">
                   {starRating.isMaxLevel
                     ? `${starRating.totalTransactions} Transactions | Max Level Achieved!`
-                    : `${starRating.totalTransactions} Transactions | ${starRating.remainingToNext} more to reach ${starRating.nextTier!.name} - Star ${starRating.nextTier!.star}`}
+                    : starRating.nextTier
+                    ? `${starRating.totalTransactions} Transactions | ${starRating.remainingToNext} more to reach ${starRating.nextTier.name} - Star ${starRating.nextTier.star}`
+                    : `${starRating.totalTransactions} Transactions`}
                 </span>
               </div>
             </div>
@@ -1882,7 +1858,12 @@ export const HomeScreen: React.FC = () => {
         stars={starUpgradePopup?.stars ?? starRating.stars}
         level={starUpgradePopup?.level ?? starRating.level}
         totalTransactions={starUpgradePopup?.totalTransactions ?? starRating.totalTransactions}
-        onClose={() => setStarUpgradePopup(null)}
+        onClose={() => {
+          if (starUpgradePopup?.userId && starUpgradePopup.stars) {
+            acknowledgeStarUpgrade(starUpgradePopup.userId, starUpgradePopup.stars);
+          }
+          setStarUpgradePopup(null);
+        }}
       />
 
       <BottomNav />

@@ -42,12 +42,8 @@ import {
   LayoutDashboard,
   Star,
 } from 'lucide-react';
-import {
-  countSuccessfulStarTransactions,
-  getStarProgress,
-  syncUserStars,
-} from '../../utils/starLogic';
-import { useStarLevels } from '../../lib/starLevels';
+import { syncUserStars } from '../../utils/starLogic';
+import type { StarProgressData } from '../../types';
 
 type ProfileSubView =
   | 'main'
@@ -71,8 +67,7 @@ export const ProfileScreen: React.FC = () => {
     updateUserProfile,
     fetchSupabaseUserData,
   } = useApp();
-  const { starLevels } = useStarLevels();
-  const [serverStarTxCount, setServerStarTxCount] = useState<number | null>(null);
+  const [serverStarProgress, setServerStarProgress] = useState<StarProgressData | null>(null);
   const [subView, setSubView] = useState<ProfileSubView>('main');
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -82,31 +77,31 @@ export const ProfileScreen: React.FC = () => {
     return String(authRec?.role || user.role || '').trim().toLowerCase();
   });
 
-  const localSuccessfulTxCount = countSuccessfulStarTransactions(transactions);
-  const effectiveStarTxCount =
-    typeof user?.qualifyingTxCount === 'number'
-      ? user.qualifyingTxCount
-      : serverStarTxCount !== null
-      ? serverStarTxCount
-      : localSuccessfulTxCount;
-  const baseStarProgress = getStarProgress(effectiveStarTxCount, starLevels);
-  const canonicalStars =
-    typeof user?.stars === 'number' && user.stars >= 1
-      ? (Math.max(1, Math.min(5, Math.floor(user.stars))) as 1 | 2 | 3 | 4 | 5)
-      : baseStarProgress.stars;
-  const starProgress = {
-    ...baseStarProgress,
-    stars: canonicalStars,
-    level: user?.starLevel || baseStarProgress.level,
-  };
+  // SINGLE SOURCE OF TRUTH: strictly render server-computed starProgress so current level,
+  // transaction count, and next level ALWAYS agree.
+  const activeServerStarProgress: StarProgressData | null =
+    serverStarProgress || user?.starProgress || null;
+  const starProgress = activeServerStarProgress
+    ? activeServerStarProgress
+    : {
+        stars: (typeof user?.stars === 'number' && user.stars >= 1
+          ? Math.max(1, Math.min(5, Math.floor(user.stars)))
+          : 1) as 1 | 2 | 3 | 4 | 5,
+        level: user?.starLevel || 'BEGINNER',
+        totalTransactions: Math.max(0, Math.floor(Number(user?.qualifyingTxCount ?? 0))),
+        nextTier: null as StarProgressData['nextTier'],
+        remainingToNext: 0,
+        progressPercent: 0,
+        isMaxLevel: false,
+      };
 
   React.useEffect(() => {
     const syncKey = String(user?.id || user?.referralCode || '').trim();
     if (!syncKey || syncKey === 'guest') return;
     let active = true;
-    syncUserStars(syncKey).then((res) => {
-      if (active && res) {
-        setServerStarTxCount(res.totalTransactions);
+    syncUserStars(syncKey, { force: true }).then((res) => {
+      if (active && res?.starProgress) {
+        setServerStarProgress(res.starProgress);
       }
     });
     return () => {
@@ -642,9 +637,11 @@ export const ProfileScreen: React.FC = () => {
             <span className="font-semibold text-slate-600">
               {starProgress.isMaxLevel
                 ? 'Maximum Star Level achieved!'
-                : `${starProgress.totalTransactions} / ${starProgress.nextTier!.minTx} transactions to reach ${starProgress.nextTier!.name} - Star ${starProgress.nextTier!.star}`}
+                : starProgress.nextTier
+                ? `${starProgress.totalTransactions} / ${starProgress.nextTier.minTx} transactions to reach ${starProgress.nextTier.name} - Star ${starProgress.nextTier.star}`
+                : `${starProgress.totalTransactions} successful transactions`}
             </span>
-            {!starProgress.isMaxLevel && (
+            {!starProgress.isMaxLevel && starProgress.nextTier && (
               <span className="font-black text-amber-600 shrink-0">
                 {starProgress.remainingToNext} left
               </span>

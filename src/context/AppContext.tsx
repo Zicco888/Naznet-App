@@ -647,19 +647,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const nextVtu = resolvedVtu !== undefined ? resolvedVtu : prev.walletBalance;
           const nextEasyBuy =
             resolvedEasyBuy !== undefined ? resolvedEasyBuy : prev.easyBuyBalance ?? 0;
+          const nextStarProgress = walSnap.starProgress || prev.starProgress;
           const nextStars =
-            resolvedStars !== undefined ? resolvedStars : prev.stars ?? 1;
-          const nextStarLevel = resolvedStarLevel || prev.starLevel || 'BEGINNER';
+            nextStarProgress?.stars ?? (resolvedStars !== undefined ? resolvedStars : prev.stars ?? 1);
+          const nextStarLevel =
+            nextStarProgress?.level || resolvedStarLevel || prev.starLevel || 'BEGINNER';
           return {
             ...prev,
             walletBalance: nextVtu,
             easyBuyBalance: nextEasyBuy,
             stars: nextStars,
             starLevel: nextStarLevel,
+            starProgress: nextStarProgress,
             qualifyingTxCount:
-              walSnap.qualifyingTxCount !== undefined
+              nextStarProgress?.totalTransactions ??
+              (walSnap.qualifyingTxCount !== undefined
                 ? walSnap.qualifyingTxCount
-                : prev.qualifyingTxCount,
+                : prev.qualifyingTxCount),
             balanceVersion: incomingVer,
             ...(ebSnap?.saleCredit &&
             Number(ebSnap.saleCredit.balanceVersion || incomingVer) >= saleCreditVersionRef.current
